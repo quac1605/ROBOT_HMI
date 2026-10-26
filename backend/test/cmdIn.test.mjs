@@ -185,7 +185,7 @@ test('rosbridge publisher replays latest command with zero velocity', () => {
     client.dispose();
 });
 
-test('runtime uses one rosbridge connection for /cmd_in, /cmd_out, /odom and TF', async t => {
+test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom and TF', async t => {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => wss.once('listening', resolve));
     const connections = [];
@@ -203,7 +203,7 @@ test('runtime uses one rosbridge connection for /cmd_in, /cmd_out, /odom and TF'
     t.after(async () => { runtime.dispose(); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); });
     await waitFor(() => connections[0]?.length === 5, { label: 'rosbridge subscriptions' });
     assert.deepEqual(connections[0].map(op => [op.op, op.topic]).sort(), [
-        ['advertise', '/cmd_in'], ['subscribe', '/cmd_out'], ['subscribe', '/odom'],
+        ['advertise', '/cmd_in'], ['subscribe', '/cmd_vel'], ['subscribe', '/odom'],
         ['subscribe', '/tf'], ['subscribe', '/tf_static'],
     ]);
     assert.throws(() => runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]),

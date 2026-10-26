@@ -1,18 +1,23 @@
 /**
  * backend/test/rosStatus.live.test.mjs
  *
- * KIỂM THỬ VỚI ROS 2 THẬT: một bên ĐẨY /odom, /cmd_out (đóng vai robot), một bên ĐÓN (backend runtime).
+ * KIỂM THỬ VỚI ROS 2 THẬT: phát odom và Twist trên topic riêng của tiến trình test,
+ * rồi kiểm tra backend runtime nhận và chuyển thành robot.state.
  * Cả hai đi qua rosbridge_server thật, message chạy qua ROS 2 (không dùng rosbridge giả).
  *
  * Chạy (cần rosbridge đang mở, ví dụ trong container ros:jazzy):
  *   ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live
  * Không đặt ROSBRIDGE_URL thì toàn bộ test được bỏ qua (skip).
- * Lưu ý: tắt các lệnh `ros2 topic pub /odom` hoặc `/cmd_out` khác trước khi chạy, tránh lẫn dữ liệu.
+ * Test không publish lên /odom hoặc /cmd_vel thật của robot.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocket } from 'ws';
+import { stringify as stringifyYaml } from 'yaml';
 import { RobotStateSchema } from '@robot-hmi/contracts/robotState';
 import { createRobotRuntime } from '../src/runtime.js';
 import { loadRosStatusSpec } from '../src/ros/rosStatusSpec.js';
@@ -20,7 +25,10 @@ import { createFakeRegistry, odometry, twist, waitFor } from './helpers/rosStatu
 
 const ROSBRIDGE_URL = process.env.ROSBRIDGE_URL;
 const SKIP = !ROSBRIDGE_URL && 'Đặt ROSBRIDGE_URL (ví dụ ws://127.0.0.1:9090) để chạy test với ROS thật';
-const spec = loadRosStatusSpec();
+const spec = structuredClone(loadRosStatusSpec());
+const testNamespace = `/hmi_ros_live_${process.pid}`;
+spec.status.pose.topic = `${testNamespace}/odom`;
+spec.status.velocity.topic = `${testNamespace}/cmd_vel`;
 const POSE = spec.status.pose;
 const VELOCITY = spec.status.velocity;
 const LIVE_WAIT_MS = 8000;
@@ -35,7 +43,7 @@ async function connectRobotPublisher(url) {
     const loops = new Map();
     const send = op => ws.send(JSON.stringify(op));
     send({ op: 'advertise', id: 'hmi-test:odom', topic: POSE.topic, type: POSE.type });
-    send({ op: 'advertise', id: 'hmi-test:cmd_out', topic: VELOCITY.topic, type: VELOCITY.type });
+    send({ op: 'advertise', id: 'hmi-test:cmd_vel', topic: VELOCITY.topic, type: VELOCITY.type });
 
     return {
         /** Phát liên tục message (10 Hz) lên topic cho tới khi stop(topic). */
@@ -52,15 +60,19 @@ async function connectRobotPublisher(url) {
         async close() {
             for (const loop of loops.values()) clearInterval(loop);
             send({ op: 'unadvertise', id: 'hmi-test:odom', topic: POSE.topic });
-            send({ op: 'unadvertise', id: 'hmi-test:cmd_out', topic: VELOCITY.topic });
+            send({ op: 'unadvertise', id: 'hmi-test:cmd_vel', topic: VELOCITY.topic });
             ws.close();
             await once(ws, 'close');
         },
     };
 }
 
-test('ROS 2 thật: robot đẩy /odom + /cmd_out, backend đón và phát robot.state', { skip: SKIP }, async t => {
-    // Bên ĐÓN: backend runtime đầy đủ, đọc spec config/ros_status.yaml, nối rosbridge thật.
+test('ROS 2 thật: topic test riêng -> backend robot.state', { skip: SKIP }, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'hmi-ros-live-'));
+    const specPath = join(dir, 'ros_status.yaml');
+    writeFileSync(specPath, stringifyYaml(spec));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    // Bên ĐÓN: backend runtime đầy đủ với topic test riêng, nối rosbridge thật.
     const registry = createFakeRegistry();
     const runtime = createRobotRuntime({
         pool: { query: async () => { throw new Error('DB không dùng trong test này'); } },
@@ -69,9 +81,11 @@ test('ROS 2 thật: robot đẩy /odom + /cmd_out, backend đón và phát robot
         connectionRegistry: registry,
         mapPersistence: { getReadyMap: async () => null },
         assetStore: {},
+        rosStatusSpecPath: specPath,
     });
+    t.after(() => runtime.dispose());
     const robot = await connectRobotPublisher(ROSBRIDGE_URL);
-    t.after(async () => { await robot.close(); runtime.dispose(); });
+    t.after(async () => robot.close());
     const state = () => runtime.sharedRobotState.getSnapshot();
 
     await t.test(`đẩy ${POSE.topic} (x=1.5, y=-0.8, yaw=45°) và ${VELOCITY.topic} (0.3 m/s, 0.2 rad/s)`, async () => {

@@ -22,6 +22,28 @@ function getInitialView(geo) {
   };
 }
 
+function scaleView(view, factor, anchor, target, geometryWidth) {
+  const fittedWidth = geometryWidth + PADDING * 2;
+  const minWidth = Math.min(10, fittedWidth);
+  const maxWidth = Math.max(geometryWidth * 4, fittedWidth);
+  const scale = Math.min(maxWidth, Math.max(minWidth, view.w * factor)) / view.w;
+  return {
+    x: anchor.x - (target.x - view.x) * scale,
+    y: anchor.y - (target.y - view.y) * scale,
+    w: view.w * scale,
+    h: view.h * scale,
+  };
+}
+
+function releaseCapture(element, pointerId) {
+  if (!element || pointerId == null) return;
+  try {
+    if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
+  } catch {
+    // The browser may already have released this pointer.
+  }
+}
+
 export default function Map2D({
   model, // Nhận renderModel nguyên tử: { context, gridRevision, geometry, objectUrl, token, onLoad, onError }
   pose,
@@ -44,6 +66,8 @@ export default function Map2D({
 }) {
   const svgRef = useRef(null);
   const drag = useRef(null);
+  const touchPointers = useRef(new Map());
+  const pinch = useRef(null);
 
   const geometry = model?.geometry;
   const geometryWidth = geometry?.width;
@@ -62,17 +86,39 @@ export default function Map2D({
     setView(getInitialView({ width: geometryWidth, height: geometryHeight }));
     setDragPreview(null);
 
-    if (drag.current?.pointerId != null && svgRef.current) {
-      try {
-        if (svgRef.current.hasPointerCapture(drag.current.pointerId)) {
-          svgRef.current.releasePointerCapture(drag.current.pointerId);
-        }
-      } catch {
-        // ignore
-      }
-    }
+    releaseCapture(svgRef.current, drag.current?.pointerId);
+    for (const pointerId of touchPointers.current.keys()) releaseCapture(svgRef.current, pointerId);
     drag.current = null;
+    touchPointers.current.clear();
+    pinch.current = null;
   }, [viewportKey, geometryWidth, geometryHeight]);
+
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || !geometryWidth) return;
+
+    function handleWheel(event) {
+      event.preventDefault();
+      if (drag.current || pinch.current) return;
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const renderedView = svg.viewBox.baseVal;
+      const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      const relativeX = (cursor.x - renderedView.x) / renderedView.width;
+      const relativeY = (cursor.y - renderedView.y) / renderedView.height;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? svg.clientHeight : 1;
+      const factor = Math.exp(Math.max(-150, Math.min(150, event.deltaY * unit)) * 0.0015);
+      setView(old => {
+        const anchor = { x: old.x + relativeX * old.w, y: old.y + relativeY * old.h };
+        return scaleView(old, factor, anchor, anchor, geometryWidth);
+      });
+    }
+
+    // React's delegated wheel listener can be passive; the native listener keeps
+    // the page from scrolling only while the cursor is inside the map SVG.
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, [geometryWidth, viewportKey]);
 
   if (!model || !geometry || !model.objectUrl) {
     return null;
@@ -85,8 +131,38 @@ export default function Map2D({
     return new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
   }
 
+  function beginPinch() {
+    const svg = svgRef.current;
+    const matrix = svg?.getScreenCTM();
+    if (!matrix || touchPointers.current.size !== 2) return;
+    const [a, b] = [...touchPointers.current.values()];
+    const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const inverse = matrix.inverse();
+    pinch.current = {
+      view: { ...view },
+      inverse,
+      anchor: new DOMPoint(midpoint.x, midpoint.y).matrixTransform(inverse),
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    };
+    drag.current = null;
+    setDragPreview(null);
+  }
+
   function pointerDown(event) {
     if (event.button !== 0) return;
+    if (event.pointerType === 'touch') {
+      touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // ignore
+      }
+      if (touchPointers.current.size === 2) {
+        beginPinch();
+        return;
+      }
+      if (touchPointers.current.size > 2) return;
+    }
     if (drag.current) return;
 
     const point = toSvg(event.clientX, event.clientY);
@@ -110,6 +186,20 @@ export default function Map2D({
   }
 
   function pointerMove(event) {
+    if (event.pointerType === 'touch' && touchPointers.current.has(event.pointerId)) {
+      touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch.current) {
+        if (touchPointers.current.size !== 2) return;
+        const [a, b] = [...touchPointers.current.values()];
+        const gesture = pinch.current;
+        const midpoint = new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2)
+          .matrixTransform(gesture.inverse);
+        const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        setView(scaleView(gesture.view, gesture.distance / distance,
+          gesture.anchor, midpoint, geometry.width));
+        return;
+      }
+    }
     const start = drag.current;
     if (!start || event.pointerId !== start.pointerId || start.viewportKey !== viewportKey || start.tool !== tool) {
       if (start && start.viewportKey !== viewportKey) drag.current = null;
@@ -137,6 +227,18 @@ export default function Map2D({
   }
 
   function pointerUp(event) {
+    if (event.pointerType === 'touch' && touchPointers.current.has(event.pointerId)) {
+      const wasPinching = Boolean(pinch.current) || touchPointers.current.size > 1;
+      touchPointers.current.delete(event.pointerId);
+      if (wasPinching) {
+        releaseCapture(event.currentTarget, event.pointerId);
+        pinch.current = null;
+        drag.current = null;
+        setDragPreview(null);
+        if (touchPointers.current.size === 2) beginPinch();
+        return;
+      }
+    }
     const start = drag.current;
     if (!start || event.pointerId !== start.pointerId || start.viewportKey !== viewportKey || start.tool !== tool) {
       drag.current = null;
@@ -146,13 +248,7 @@ export default function Map2D({
     drag.current = null;
     setDragPreview(null);
 
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // ignore
-    }
+    releaseCapture(event.currentTarget, event.pointerId);
 
     // A. Nếu là chế độ Waypoint: Click chọn thêm 1 điểm vào tuyến
     if (start.tool === 'waypoint') {
@@ -183,6 +279,8 @@ export default function Map2D({
   }
 
   function pointerCancel(event) {
+    touchPointers.current.delete(event.pointerId);
+    if (pinch.current) pinch.current = null;
     if (drag.current && event.pointerId === drag.current.pointerId) {
       drag.current = null;
       setDragPreview(null);
@@ -192,23 +290,17 @@ export default function Map2D({
   function zoom(factor) {
     if (drag.current) return;
     setView((old) => {
-      const w = Math.min(geometry.width * 4, Math.max(10, old.w * factor));
-      const h = (w * geometry.height) / geometry.width;
-      return { x: old.x + (old.w - w) / 2, y: old.y + (old.h - h) / 2, w, h };
+      const center = { x: old.x + old.w / 2, y: old.y + old.h / 2 };
+      return scaleView(old, factor, center, center, geometry.width);
     });
   }
 
   function handleFit() {
-    if (drag.current?.pointerId != null && svgRef.current) {
-      try {
-        if (svgRef.current.hasPointerCapture(drag.current.pointerId)) {
-          svgRef.current.releasePointerCapture(drag.current.pointerId);
-        }
-      } catch {
-        // ignore
-      }
-    }
+    releaseCapture(svgRef.current, drag.current?.pointerId);
+    for (const pointerId of touchPointers.current.keys()) releaseCapture(svgRef.current, pointerId);
     drag.current = null;
+    touchPointers.current.clear();
+    pinch.current = null;
     setDragPreview(null);
     setView(getInitialView(geometry));
   }
@@ -244,7 +336,7 @@ export default function Map2D({
   const locatorTip = view.w * 0.04;
 
   return (
-    <Box sx={{ userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'none' }} onDragStart={(e) => e.preventDefault()}>
+    <Box sx={{ userSelect: 'none', WebkitUserSelect: 'none' }} onDragStart={(e) => e.preventDefault()}>
       <Box sx={{ mb: 1, display: 'flex', gap: 1 }}>
         <ButtonGroup size="small" variant="outlined" aria-label="Điều khiển phóng to thu nhỏ bản đồ">
           <Button onClick={() => zoom(0.8)} aria-label="Phóng to bản đồ">Phóng to (+)</Button>
@@ -291,6 +383,8 @@ export default function Map2D({
           onPointerUp={pointerUp}
           onPointerCancel={pointerCancel}
           onLostPointerCapture={(e) => {
+            touchPointers.current.delete(e.pointerId);
+            if (touchPointers.current.size < 2) pinch.current = null;
             if (drag.current && e.pointerId === drag.current.pointerId) {
               drag.current = null;
               setDragPreview(null);

@@ -11,7 +11,7 @@ Máy dev: Ubuntu 24.04, repo tại `/home/it/Documents/ROBOT_HMI`.
 | `backend/` | Express 5, session/argon2, PostgreSQL, WebSocket. Nối ROS qua `ROSBRIDGE_URL` |
 | `packages/contracts`, `packages/control-domain` | Thư viện JS dùng chung (`file:` dependency) |
 | `tools/ros-camera/` | Gateway camera ROS → GStreamer VP8/RTP → MediaMTX → WebRTC |
-| `readme_ros.md` | Topic ROS: vào `/odom`, `/cmd_out`, `/image_front`, `/image_rear`; ra `/cmd_in` |
+| `readme_ros.md` | Topic ROS: vào `/odom`, `/cmd_vel`, `/image_front`, `/image_rear`; ra `/cmd_in` |
 
 ## Git và branch (cập nhật 2026-10-21)
 
@@ -19,14 +19,14 @@ Máy dev: Ubuntu 24.04, repo tại `/home/it/Documents/ROBOT_HMI`.
 - Branch đang làm: **`codex/combine-total`**, nhánh từ `combinev2`, gộp ROS bridge của `combinev2` với UI và camera của `combine`, có thêm `/map` (`backend/src/ros/rosMapService.js`, `occupancy_map_worker.py`).
 - Thấy branch trên GitHub mà local không có: chạy `git fetch --prune` (git không tự cập nhật danh sách branch remote).
 
-## Hợp đồng topic ROS (đổi tên 2026-10-21, commit `b0e2703`)
+## Hợp đồng topic ROS (cập nhật 2026-10-26)
 
-Tên `/cmd_in` và `/cmd_out` đã được **đổi chéo** cho đúng góc nhìn của robot:
+HMI vẫn publish `/cmd_in`; nguồn vận tốc hiển thị đã chuyển sang `/cmd_vel` thay cho `/cmd_out`:
 
 | Topic | Chiều | Kiểu | Nội dung | Code |
 |---|---|---|---|---|
 | `/cmd_in` | HMI → robot (backend publish) | `robot_hmi_msgs/msg/CmdIn` (gói `ros2_ws/src/robot_hmi_msgs`) | `{ target: PoseStamped[], mode: 'SLAM'\|'MANUAL'\|'AUTO'\|'STOP', joystick: { v_m, v_rad }, original_poss: PoseStamped }` | `packages/contracts/src/cmdIn.js`, `backend/src/services/cmdInService.js`, `backend/src/ros/rosbridgeCmdInPublisher.js` |
-| `/cmd_out` | robot → HMI (backend subscribe) | `geometry_msgs/msg/Twist` | `linear.x` (m/s), `angular.z` (rad/s); quá 1500 ms thì vận tốc về 0 | `backend/config/ros_status.yaml`, `backend/src/services/rosStatusService.js` |
+| `/cmd_vel` | ROS → HMI (backend subscribe) | `geometry_msgs/msg/Twist` | `linear.x` (m/s), `angular.z` (rad/s); quá 1500 ms thì giá trị hiển thị về 0 | `backend/config/ros_status.yaml`, `backend/src/services/rosStatusService.js` |
 | `/odom` | robot → HMI | `nav_msgs/msg/Odometry` | x, y, yaw; quyết định `rosConnected` | như trên |
 
 - Identifier cũng đổi theo: `cmdOut*` → `cmdIn*` (`CMD_IN_TOPIC`, `buildCmdInMessage`, `createCmdInService`, `runtime.cmdInService`, script `backend/scripts/cmdin-demo.mjs`, test `backend/test/cmdIn.test.mjs`).
@@ -34,8 +34,7 @@ Tên `/cmd_in` và `/cmd_out` đã được **đổi chéo** cho đúng góc nh�
 - Bắt đầu mapping → `SLAM`; dừng/lưu mapping → `STOP`. Bật switch manual → `MANUAL`; tắt switch và trả lease → `AUTO`. Chọn điểm hiện tại hoặc đích cập nhật `original_poss`/`target` và phát `AUTO` ngay. Bấm Yêu cầu dừng hoặc hủy mission → `STOP`.
 - Nhả joystick gửi stop an toàn với `keepMode: true` và giữ mode; trả lease manual chủ động chuyển `AUTO`. `original_poss` chỉ giữ trong bộ nhớ backend; chưa nhập thì tạo mission trả `409 ORIGINAL_POSITION_REQUIRED`.
 - `/cmd_in` chỉ phát khi có lệnh được chấp nhận; `AUTO` luôn gửi joystick 0; nối lại rosbridge phát lại gói cuối với joystick 0.
-- Phía robot phải đổi theo (publish vận tốc lên `/cmd_out`, subscribe lệnh `/cmd_in`). Chưa xác nhận với nhóm robot.
-- Ý tưởng chưa làm: gộp x, y, yaw và vận tốc vào một message `/cmd_out` thay cho `/odom`.
+- Node `mpc_controller` hiện advertise `/cmd_vel` kiểu `geometry_msgs/msg/Twist`; HMI subscribe để hiển thị lệnh vận tốc. Phía robot nhận `/cmd_in` là hợp đồng riêng.
 
 ## Môi trường đã setup (2026-10-19)
 
@@ -113,7 +112,7 @@ npm ci --prefix packages/contracts && npm ci --prefix packages/control-domain \
 
 ```bash
 cd backend && npm run test:unit                                          # không cần ROS
-cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live    # cần ROS publish /odom, /cmd_out
+cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live    # test phát trên topic riêng, không đụng /odom và /cmd_vel thật
 cd frontend && npm run lint && npm run build
 ```
 

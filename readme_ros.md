@@ -6,7 +6,7 @@ Người đọc: nhóm làm phần robot ROS 2, và người phát triển backe
 
 File cấu hình liên quan:
 
-- [`backend/config/ros_status.yaml`](backend/config/ros_status.yaml): topic, nhịp và thời gian quá hạn của `/odom`, `/cmd_out`.
+- [`backend/config/ros_status.yaml`](backend/config/ros_status.yaml): topic, nhịp và thời gian quá hạn của `/odom`, `/cmd_vel`.
 - [`packages/contracts/src/cmdIn.js`](packages/contracts/src/cmdIn.js): tên topic, kiểu và schema gói `/cmd_in`.
 - [`tools/ros-map/README.md`](tools/ros-map/README.md): luồng bản đồ `/map`.
 - [`tools/ros-camera/README.md`](tools/ros-camera/README.md): cách dựng đường camera.
@@ -22,7 +22,7 @@ File cấu hình liên quan:
 | `/odom` | `nav_msgs/msg/Odometry` | backend `rosStatusService` qua rosbridge | Position `x`, `y` và Orientation quaternion, đổi thành góc quay `yaw` của robot |
 | `/tf`, `/tf_static` | `tf2_msgs/msg/TFMessage` | backend qua rosbridge | Transform `map ← odom` để đặt pose `/odom` đúng vị trí trên `/map` |
 | `/map` | `nav_msgs/msg/OccupancyGrid` | worker `rclpy` trong backend | Lưới bản đồ ROS trên NavigationPage và MappingPage |
-| `/cmd_out` | `geometry_msgs/msg/Twist` | backend `rosStatusService` | Vận tốc dài và vận tốc góc hiện tại |
+| `/cmd_vel` | `geometry_msgs/msg/Twist` | backend `rosStatusService` | Lệnh vận tốc tịnh tiến và vận tốc góc từ ROS |
 | `/image_front` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera trước |
 | `/image_rear` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera sau |
 
@@ -38,7 +38,7 @@ HMI không publish topic nào khác. Gateway camera chỉ đọc ảnh, không p
 
 | Kênh | Nội dung | Lấy từ |
 | --- | --- | --- |
-| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity` | `/odom`, `/tf`, `/tf_static`, `/cmd_out` |
+| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity` | `/odom`, `/tf`, `/tf_static`, `/cmd_vel` |
 | HTTP `/api/ros-map` và ảnh PNG | Metadata, kích thước, độ phân giải, gốc tọa độ và ảnh lưới | `/map` |
 | WebRTC (qua MediaMTX) | Video camera trước/sau | `/image_front`, `/image_rear` |
 
@@ -50,7 +50,7 @@ HMI không publish topic nào khác. Gateway camera chỉ đọc ảnh, không p
 
 ```
 ROS 2 Jazzy                       Backend HMI (cùng máy Ubuntu)          Browser LAN
-/odom, /tf, /tf_static, /cmd_out
+/odom, /tf, /tf_static, /cmd_vel
       └─► rosbridge_server :9090 ─► rosStatusService ── robot.state /ws ─► Navigation X/Y/yaw, marker
                                         │
                                         └─► sharedRobotState
@@ -59,12 +59,12 @@ ROS 2 Jazzy                       Backend HMI (cùng máy Ubuntu)          Brows
 /cmd_in ◄── rosbridge_server ◄──── cmdInService ◄── controlAuthority ◄── các thao tác được chấp nhận
 ```
 
-Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/cmd_in` và `/cmd_out` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
+Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/cmd_in` và `/cmd_vel` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
 
-### 2.2 Luồng đầu vào: `/odom`, TF, `/map`, `/cmd_out` → giao diện
+### 2.2 Luồng đầu vào: `/odom`, TF, `/map`, `/cmd_vel` → giao diện
 
 ```
-/odom, /tf, /tf_static, /cmd_out ──► rosbridge_server ──(op: publish)──► rosbridgeClient
+/odom, /tf, /tf_static, /cmd_vel ──► rosbridge_server ──(op: publish)──► rosbridgeClient
                                                           │ message JSON
                                                           ▼
                            rosStatusMessages: odometryToPose(), twistToVelocity()
@@ -138,7 +138,7 @@ Mỗi `TransformStamped` có `header.frame_id` (frame cha), `child_frame_id` (fr
 
 ROS 2 thường có frame `/odom` là `odom` và `/map` là `map`. Kiểm thực tế bằng `ros2 topic echo /odom --once`, `ros2 topic echo /map --once --qos-durability transient_local --field header.frame_id` và `ros2 run tf2_ros tf2_echo map odom`; không thay frame bằng một giá trị đoán để ép marker lên bản đồ.
 
-### 3.3 `/cmd_out`: `geometry_msgs/msg/Twist`
+### 3.3 `/cmd_vel`: `geometry_msgs/msg/Twist`
 
 | Trường ROS 2 | Đơn vị | Ánh xạ sang `robot.state` |
 | --- | --- | --- |
@@ -146,6 +146,8 @@ ROS 2 thường có frame `/odom` là `odom` và `/map` là `map`. Kiểm thực
 | `angular.z` | rad/s, dương là quay trái | `velocity.angularZ` |
 
 Các trường `linear.y`, `linear.z`, `angular.x`, `angular.y` được bỏ qua. Vận tốc được kiểm bằng `VelocitySchema` `{ linearX, angularZ }` (`packages/contracts/src/control.js`); giá trị không phải số hữu hạn bị bỏ.
+
+`/cmd_vel` là lệnh vận tốc do node điều khiển công bố; giá trị này không chứng minh vận tốc đo được từ bánh xe. Backend đưa giá trị lên `robot.state.velocity`, và hiển thị 0 nếu không có message mới trong 1500 ms.
 
 ### 3.4 `/map`: `nav_msgs/msg/OccupancyGrid`
 
@@ -199,8 +201,8 @@ original_poss: {header: {stamp: {sec: 1792640317, nanosec: 489000000}, frame_id:
 | --- | --- | --- |
 | `target` | `geometry_msgs/PoseStamped[]` | Các đích theo thứ tự; ở `SLAM`, `MANUAL`, `STOP` là mảng rỗng. |
 | `mode` | `string`: `SLAM` \| `MANUAL` \| `AUTO` \| `STOP` | Tạo bản đồ, lái tay, đi đến đích, dừng. So sánh với hằng `CmdIn.MODE_*`. |
-| `joystick.v_m` | `float64`, m/s | Cùng đơn vị và chiều dấu với `linear.x` của `/cmd_out`. `AUTO`, `STOP`: luôn 0. |
-| `joystick.v_rad` | `float64`, rad/s | Cùng đơn vị và chiều dấu với `angular.z` của `/cmd_out`. `AUTO`, `STOP`: luôn 0. |
+| `joystick.v_m` | `float64`, m/s | Cùng đơn vị và chiều dấu với `linear.x` của `/cmd_vel`. `AUTO`, `STOP`: luôn 0. |
+| `joystick.v_rad` | `float64`, rad/s | Cùng đơn vị và chiều dấu với `angular.z` của `/cmd_vel`. `AUTO`, `STOP`: luôn 0. |
 | `original_poss` | `geometry_msgs/PoseStamped` | Ước lượng pose ban đầu trong frame `map`; quaternion từ yaw. `header.stamp = 0` khi chưa chọn, cần bỏ qua pose mặc định này. |
 
 Mỗi phần tử `target` dựng bằng `poseToPoseStamped({ x, y, theta })` trong `packages/contracts/src/cmdIn.js`: `position.z = 0`, orientation là quaternion quay quanh trục z (`z = sin(θ/2)`, `w = cos(θ/2)`), `header.frame_id = "map"`, `header.stamp` là thời điểm bắt đầu nhiệm vụ.
@@ -247,7 +249,7 @@ Giá trị 0.3 lấy từ `MANUAL_DRIVE_SPEED` trong `packages/control-domain/sr
 
 ### 4.4 `robot.state`: dữ liệu backend đẩy lên frontend
 
-Không phải topic ROS, nhưng là đích cuối của `/odom` và `/cmd_out`. Mỗi khung WebSocket trên `/ws`:
+Không phải topic ROS, nhưng là đích cuối của `/odom` và `/cmd_vel`. Mỗi khung WebSocket trên `/ws`:
 
 ```json
 {
@@ -268,7 +270,7 @@ Các trường trong `payload` (`packages/contracts/src/robotState.js`) liên qu
 | `pose` | `{ frameId, x, y, yaw }` hoặc `null` | `/odom` gốc; `null` khi chưa từng nhận |
 | `mapPose` | `{ frameId, x, y, yaw }` hoặc `null` | Pose đổi sang frame `map` bằng `/tf`/`/tf_static`; `null` khi chưa đủ dữ liệu hoặc pose quá hạn |
 | `poseSourceUpdateAgeMs` | số (ms) hoặc `null` | Thời gian kể từ `/odom` cuối |
-| `velocity` | `{ linearX, angularZ }` | `/cmd_out`; về `0` khi `/cmd_out` quá hạn |
+| `velocity` | `{ linearX, angularZ }` | `/cmd_vel`; về `0` khi `/cmd_vel` quá hạn |
 
 ---
 
@@ -282,7 +284,7 @@ Các trường trong `payload` (`packages/contracts/src/robotState.js`) liên qu
 Tin backend gửi tới rosbridge:
 
 ```jsonc
-// Đăng ký nhận /odom, TF và /cmd_out (gửi lại sau mỗi lần nối)
+// Đăng ký nhận /odom, TF và /cmd_vel (gửi lại sau mỗi lần nối)
 { "op": "subscribe", "id": "hmi:/odom", "topic": "/odom",
   "type": "nav_msgs/msg/Odometry", "throttle_rate": 50, "queue_length": 1 }
 { "op": "subscribe", "id": "hmi:/tf", "topic": "/tf", "type": "tf2_msgs/msg/TFMessage",
@@ -291,7 +293,7 @@ Tin backend gửi tới rosbridge:
 { "op": "subscribe", "id": "hmi:/tf_static", "topic": "/tf_static", "type": "tf2_msgs/msg/TFMessage",
   "throttle_rate": 0, "queue_length": 1,
   "qos": { "history": "keep_last", "depth": 100, "reliability": "reliable", "durability": "transient_local" } }
-{ "op": "subscribe", "id": "hmi:/cmd_out", "topic": "/cmd_out",
+{ "op": "subscribe", "id": "hmi:/cmd_vel", "topic": "/cmd_vel",
   "type": "geometry_msgs/msg/Twist", "throttle_rate": 50, "queue_length": 1 }
 
 // Khai báo sẽ phát /cmd_in (gửi lại sau mỗi lần nối)
@@ -310,7 +312,7 @@ Tin rosbridge gửi về backend:
 ```jsonc
 { "op": "publish", "topic": "/odom", "msg": { "header": { "frame_id": "odom" }, "pose": { "pose": { "...": "..." } } } }
 { "op": "publish", "topic": "/tf", "msg": { "transforms": [{ "header": { "frame_id": "map" }, "child_frame_id": "odom", "transform": { "translation": { "x": 0, "y": 0, "z": 0 }, "rotation": { "x": 0, "y": 0, "z": 0, "w": 1 } } }] } }
-{ "op": "publish", "topic": "/cmd_out", "msg": { "linear": { "x": 0.2 }, "angular": { "z": 0.1 } } }
+{ "op": "publish", "topic": "/cmd_vel", "msg": { "linear": { "x": 0.2 }, "angular": { "z": 0.1 } } }
 ```
 
 `throttle_rate: 50` nghĩa là rosbridge gửi tối đa 20 message mỗi giây cho mỗi topic. `queue_length: 1` nghĩa là chỉ giữ message mới nhất.
@@ -322,7 +324,7 @@ Tin rosbridge gửi về backend:
 | `/odom` → backend | Tối đa 20 Hz (`throttle_ms: 50`) | Quá 1500 ms: `rosConnected=false`, giữ pose cuối, tuổi pose tiếp tục tăng |
 | `/tf`, `/tf_static` → backend | Theo node định vị; `/tf` tối đa 20 Hz sau throttle của rosbridge | Thiếu transform `map ← odom` mới/hợp lệ: `mapPose=null`, không vẽ marker sai hệ tọa độ |
 | `/map` → backend | Theo SLAM hoặc `map_server` | Worker báo chờ; Navigation/Mapping không hiển thị lưới ROS mới |
-| `/cmd_out` → backend | Tối đa 20 Hz | Quá 1500 ms: vận tốc về `(0; 0)`, vẫn online nếu `/odom` còn |
+| `/cmd_vel` → backend | Tối đa 20 Hz | Quá 1500 ms: vận tốc về `(0; 0)`, vẫn online nếu `/odom` còn |
 | backend → frontend (`robot.state`) | 10 Hz cố định (`publish_rate_hz`), kiêm heartbeat | Frontend tự báo dữ liệu cũ |
 | backend → `/cmd_in` | Chỉ khi có lệnh; khoảng 20 Hz khi giữ joystick (frontend gửi mỗi 50 ms) | Không phát định kỳ; khi không ai điều khiển, topic im lặng |
 
@@ -331,7 +333,7 @@ Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau mộ
 ### 5.3 Mất và nối lại kết nối rosbridge
 
 - Client thử nối lại sau `bridge.reconnect_ms` (2000 ms) cho tới khi được.
-- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_out`, `/tf`, `/tf_static` và `/cmd_in`.
+- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và `/cmd_in`.
 - Gói `/cmd_in` phát trong lúc mất kết nối bị bỏ, không xếp hàng.
 - Khi nối lại, backend phát lại gói `/cmd_in` mới nhất nhưng với joystick `(0; 0)` (giữ nguyên `mode`, `target`, `original_poss`), để robot không nhận lại một lệnh chạy đã cũ.
 
@@ -384,11 +386,11 @@ Trong `backend/.env`:
 ROSBRIDGE_URL=ws://127.0.0.1:9090
 ```
 
-- Biến này bật việc đọc `/odom`, `/cmd_out`, `/tf`, `/tf_static` và phát `/cmd_in` trên cùng một kết nối.
+- Biến này bật việc đọc `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và phát `/cmd_in` trên cùng một kết nối.
 - Để trống thì backend không nối ROS và giữ hành vi mô phỏng.
 - Chỉ nhận `ws://` hoặc `wss://`; giá trị khác làm backend báo `CONFIG_VALIDATION_FAILED` khi khởi động.
 
-Muốn đổi tên topic, nhịp hoặc thời gian quá hạn của `/odom` và `/cmd_out`, sửa `backend/config/ros_status.yaml` (sai cấu trúc thì backend báo `ROS_STATUS_SPEC_INVALID` khi khởi động). Tên, kiểu và schema của `/cmd_in` nằm trong `packages/contracts/src/cmdIn.js`.
+Muốn đổi tên topic, nhịp hoặc thời gian quá hạn của `/odom` và `/cmd_vel`, sửa `backend/config/ros_status.yaml` (sai cấu trúc thì backend báo `ROS_STATUS_SPEC_INVALID` khi khởi động). Tên, kiểu và schema của `/cmd_in` nằm trong `packages/contracts/src/cmdIn.js`.
 
 ### 6.3 Phía frontend
 
@@ -413,13 +415,13 @@ Các lệnh `info`, `echo`, `hz` và `tf2_echo` chỉ đọc dữ liệu, phù h
 | Xem frame bản đồ và transform | `ros2 topic info /map -v`, `ros2 topic echo /map --once --qos-durability transient_local --field header.frame_id`, `ros2 run tf2_ros tf2_echo map odom` (nhấn `Ctrl+C` sau khi thấy transform) |
 | Xem rosbridge đã mở | `ss -lnt | grep :9090`; `ros2 topic info /odom -v` có subscription của `rosbridge_websocket` |
 | Xem backend đã nhận ROS | Mở NavigationPage: ô trạng thái hiện X/Y/yaw từ `/odom`; bản đồ ROS có marker/mũi tên khi `mapPose` hợp lệ. Kết nối browser tới backend qua `/ws` (`robot.state`). |
-| Xem vận tốc hiện tại | `ros2 topic hz /cmd_out` |
+| Xem lệnh vận tốc từ ROS | `ros2 topic info /cmd_vel -v`, `ros2 topic echo /cmd_vel --once`, `ros2 topic hz /cmd_vel` |
 | Xem HMI phát gì (đã source workspace interface) | `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` |
 | Giả lập robot phát `/odom` | `ros2 topic pub -r 10 /odom nav_msgs/msg/Odometry "{header: {frame_id: odom}, pose: {pose: {position: {x: 1.5, y: -0.8}, orientation: {z: 0.3827, w: 0.9239}}}}"` |
-| Giả lập robot phát `/cmd_out` | `ros2 topic pub -r 10 /cmd_out geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.1}}"` |
+| Giả lập robot phát `/cmd_vel` | `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.1}}"` |
 | Phát thử chuỗi gói `/cmd_in` trên ROS domain thử nghiệm cô lập (không cần backend) | `cd backend && HMI_CMDIN_DEMO_ACK=isolated-test-robot node scripts/cmdin-demo.mjs ws://127.0.0.1:9090` |
 | Test unit (rosbridge giả, không cần ROS) | `cd backend && npm run test:unit` |
-| Test với ROS 2 thật | `cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live` |
+| Test luồng trạng thái qua rosbridge thật, dùng topic `/hmi_ros_live_<pid>/...` riêng | `cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live` |
 
 Script demo phát từng bước cách nhau 1 giây: `SLAM` và joystick tiến/nhả, kết thúc mapping về `STOP`, bật `MANUAL` để lái tiến/trái/phải/lùi/nhả, trả quyền về `AUTO`, yêu cầu `STOP`, đặt vị trí ban đầu và hai đích trong `AUTO`, rồi hủy nhiệm vụ về `STOP`. Kiểm tra bằng `ros2 topic echo /cmd_in`.
 
@@ -510,7 +512,7 @@ if __name__ == '__main__':
 | `ros2_ws/src/robot_hmi_msgs/` | Gói interface ROS 2: `CmdIn.msg`, `Joystick.msg`. |
 | `backend/src/routes/navigationRouter.js` | `GET`/`PUT /api/navigation/original-position`, `PUT /api/navigation/target`. |
 | `frontend/src/components/navigation/OriginalPositionDialog.jsx` | Hộp thoại nhập vị trí ban đầu, bật khi bấm "Bắt đầu" lần đầu. |
-| `packages/contracts/src/control.js` | `VelocitySchema`, kiểu vận tốc dùng chung cho `/cmd_out` và `/cmd_in`. |
+| `packages/contracts/src/control.js` | `VelocitySchema`, kiểu vận tốc dùng chung cho `/cmd_vel` và `/cmd_in`. |
 | `packages/contracts/src/robotState.js` | `RobotStateSchema`. |
 | `tools/ros-camera/ros_camera_gateway.py` | Node ROS 2 đọc ảnh camera, mã hóa VP8/RTP. |
 | `backend/test/cmdIn.test.mjs`, `backend/test/rosStatus.test.mjs`, `backend/test/rosTfTransforms.test.mjs`, `backend/test/rosMapService.test.mjs` | Test unit (`npm run test:unit`). |
@@ -551,7 +553,7 @@ Các quyết định dưới đây là có chủ ý. Nếu cần đổi, hãy đ
 - **Ở `AUTO`, vận tốc luôn là 0.** `missionService` ghi vận tốc mô phỏng `(0.3; 0.05)` để giả lập chuyển động; đưa xuống robot thật sẽ làm robot chạy sai.
 - **Gói chỉ phát khi có lệnh.** Không có timer phát định kỳ; nhịp 50 ms của frontend đã tạo dòng gói đều khi giữ joystick.
 - **`/cmd_in` là message riêng `robot_hmi_msgs/msg/CmdIn`.** Một gói chứa `target`, `mode`, `joystick`, `original_poss`. Robot và rosbridge phải source cùng bản interface sau khi build.
-- **Dùng chung kiểu vận tốc với `/cmd_out`.** `joystick` được dựng từ `VelocitySchema` qua một hàm `buildCmdInMessage` duy nhất, bảo đảm hai chiều khớp đơn vị và dấu.
+- **Dùng chung kiểu vận tốc với `/cmd_vel`.** `joystick` được dựng từ `VelocitySchema` qua một hàm `buildCmdInMessage` duy nhất, bảo đảm hai chiều khớp đơn vị và dấu.
 - **Mode đổi theo thao tác.** Nhả joystick giữ mode với vận tốc 0; tắt switch manual chuyển `AUTO`; kết thúc mapping chuyển `STOP`.
 - **Một kết nối rosbridge dùng chung.** Ít tài nguyên hơn, một biến cấu hình, một chỗ xử lý nối lại. Chọn rosbridge vì `rosbridge_server` có sẵn trên ROS 2 và không cần build module native như `rclnodejs`.
 - **Chỉ giữ gói mới nhất.** Khi mất kết nối, lệnh cũ bị bỏ chứ không xếp hàng; khi nối lại chỉ phát lại gói cuối với joystick 0.

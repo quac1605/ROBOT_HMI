@@ -126,9 +126,10 @@ export default function RobotStatusCard() {
                 {pose ? 'Dữ liệu vị trí đã cũ hoặc mất kết nối.' : 'Đang chờ dữ liệu vị trí từ ROS /odom.'}
               </Typography>}
               <Divider sx={{ my: 0.75 }} />
+              <Typography variant="caption" color="text.secondary">Vận tốc từ /cmd_vel</Typography>
               <Stack spacing={0.25}>
-                <Metric dense label="V dài" value={velocity ? velocity.linearX.toFixed(2) : null} unit="m/s" />
-                <Metric dense label="V góc" value={velocity ? velocity.angularZ.toFixed(2) : null} unit="rad/s" />
+                <Metric dense label="V tịnh tiến" value={velocity ? velocity.linearX.toFixed(3) : null} unit="m/s" />
+                <Metric dense label="V góc" value={velocity ? velocity.angularZ.toFixed(3) : null} unit="rad/s" />
               </Stack>
               <Divider sx={{ my: 0.75 }} />
               <Metric dense label="Pin" value={battery} unit="%" />

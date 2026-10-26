@@ -2,7 +2,7 @@
  * backend/src/services/rosStatusService.js
  *
  * TRẠNG THÁI ROBOT TỪ ROS 2: /odom -> pose, /tf -> mapPose,
- * /cmd_out -> velocity (theo config/ros_status.yaml).
+ * /cmd_vel -> velocity (theo config/ros_status.yaml).
  * Gom message mới nhất rồi ghi vào sharedRobotState với tần số cố định (publish_rate_hz),
  * nên frontend luôn nhận 'robot.state' đều đặn kể cả khi robot đứng yên (heartbeat).
  */
@@ -90,7 +90,7 @@ export function createRosStatusService({
             mapPose: poseFresh && typeof frame === 'string' && frame.trim()
                 ? tf.resolvePose(pose, frame) : null,
             poseSourceUpdateAgeMs: poseAge === null ? null : Math.round(poseAge),
-            // Mất /cmd_out quá timeout thì coi như robot không còn được ra lệnh chạy.
+            // Không có Twist mới từ /cmd_vel thì giá trị hiển thị về 0.
             velocity: velocityFresh ? { ...velocity } : { ...ZERO },
         };
     }

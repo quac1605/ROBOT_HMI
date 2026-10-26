@@ -29,7 +29,7 @@ Máy xem web ── WebRTC UDP :8189 ──────────────�
                               └── API/WS loopback ──> Backend :3001 ── PostgreSQL dev
                                                         ▲
 Node ROS phát /map ── nav_msgs/msg/OccupancyGrid ──> worker rclpy ──> API bản đồ
-Node ROS phát /odom, /cmd_out, /tf, /tf_static ──> rosbridge_server :9090
+Node ROS phát /odom, /cmd_vel, /tf, /tf_static ──> rosbridge_server :9090
                                                        ⇅ WebSocket loopback
                                             Backend :3001 ── /cmd_in ──> robot
 ```
@@ -39,8 +39,8 @@ Node ROS phát /odom, /cmd_out, /tf, /tf_static ──> rosbridge_server :9090
 | Camera ROS node | Máy Ubuntu gắn camera | Publish hai topic ảnh. Chỉ chạy **một** node. |
 | ROS camera gateway | Cùng máy Ubuntu | Subscribe hai topic, kiểm metadata, mã hóa video. |
 | MediaMTX | Cùng máy Ubuntu | Nhận RTP trên loopback; cấp WebRTC video cho browser. |
-| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_out` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
-| rosbridge_server | Cùng máy Ubuntu | Cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_out`, `/tf`, `/tf_static` và phát lệnh `/cmd_in`. |
+| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_vel` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
+| rosbridge_server | Cùng máy Ubuntu | Cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và phát lệnh `/cmd_in`. |
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
@@ -174,7 +174,7 @@ chỉ để cài rosbridge; rosbridge không phụ thuộc SDK camera.
 Nếu lệnh kiểm Python ROS ở mục 2 thất bại, cài bằng
 `sudo apt install ros-jazzy-rclpy ros-jazzy-nav-msgs` rồi kiểm lại sau khi
 source Jazzy. Backend dùng
-rosbridge để đọc `/odom`, `/cmd_out` và TF, đồng thời phát `/cmd_in`; worker
+rosbridge để đọc `/odom`, `/cmd_vel` và TF, đồng thời phát `/cmd_in`; worker
 `/map` dùng `rclpy` riêng. Chỉ cần rosbridge trên máy Ubuntu chạy backend;
 browser không kết nối trực tiếp tới cổng `9090`.
 
@@ -454,20 +454,21 @@ transform cần thiết đã đến từ `/tf`. Backend subscribe `/tf_static` v
 `RELIABLE`/`TRANSIENT_LOCAL` để nhận transform tĩnh đã phát trước lúc nối;
 transform động từ `/tf` phải còn mới trong 1500 ms.
 
-### 4.4. Vận tốc thực tế `/cmd_out` và chiều điều khiển `/cmd_in`
+### 4.4. Vận tốc từ `/cmd_vel` và chiều điều khiển `/cmd_in`
 
-Phiên bản code hiện tại subscribe `/cmd_out` với kiểu
+Phiên bản code hiện tại subscribe `/cmd_vel` với kiểu
 `geometry_msgs/msg/Twist`. Giá trị `linear.x` (m/s) và `angular.z` (rad/s)
 được đưa vào `robot.state.velocity`; sau 1500 ms không có message mới, backend
 đưa vận tốc hiển thị về 0. Trong terminal ROS có cùng domain với robot:
 
 ```bash
-ros2 topic info /cmd_out -v
-ros2 topic echo /cmd_out --once  # chỉ chạy khi có publisher; lệnh đợi message
+ros2 topic info /cmd_vel -v
+ros2 topic echo /cmd_vel --once  # chỉ chạy khi có publisher; lệnh đợi message
 ```
 
-`/cmd_out` cần publisher từ robot để ô vận tốc trên Navigation phản ánh dữ
-liệu thật. Sau khi Terminal R và A đã chạy, kiểm thêm
+`/cmd_vel` cần publisher từ robot để ô vận tốc trên Navigation phản ánh dữ
+liệu của topic này. Đây là lệnh vận tốc do node ROS phát, không phải phép đo
+từ bánh xe. Sau khi Terminal R và A đã chạy, kiểm thêm
 `ros2 topic info /cmd_in -v`: rosbridge sẽ advertise topic kiểu
 `robot_hmi_msgs/msg/CmdIn`. Backend chỉ publish message `/cmd_in` khi có lệnh
 được chấp nhận; việc chưa thấy message trên topic lúc chỉ xem bản đồ/camera là
@@ -479,7 +480,7 @@ mission phát `STOP`.
 
 **Nếu switch manual báo “Chưa có tín hiệu xác nhận robot sẵn sàng điều khiển”:**
 backend hiện chưa subscribe nguồn E-stop và quyền chuyển động từ robot.
-`/odom` và `/cmd_out` không cung cấp hai xác nhận này; vì vậy manual, lệnh
+`/odom` và `/cmd_vel` không cung cấp hai xác nhận này; vì vậy manual, lệnh
 `AUTO` chứa đích và cập nhật vị trí ban đầu qua API phải bị chặn. Kiểm
 `ros2 topic list -t` để tìm topic an toàn do robot công bố, rồi tích hợp trạng
 thái đó vào backend. Không sửa giá trị
@@ -546,7 +547,7 @@ ros2 launch rosbridge_server rosbridge_websocket_launch.xml \
 
 Kỳ vọng log báo WebSocket server chạy ở cổng `9090`; `ss -lnt | grep :9090`
 phải cho thấy địa chỉ `127.0.0.1:9090`. Dùng cùng `ROS_DOMAIN_ID` và môi
-trường DDS với node phát `/odom`, `/map`, `/tf` và `/cmd_out`. Workspace interface
+trường DDS với node phát `/odom`, `/map`, `/tf` và `/cmd_vel`. Workspace interface
 phải được source để rosbridge nhận kiểu `robot_hmi_msgs/msg/CmdIn` của `/cmd_in`.
 Nếu `source .../ros2_ws/install/setup.bash` báo thiếu file, quay lại build ở
 mục 3.2. Nếu cổng do tiến trình khác chiếm, xác định nó trước khi dừng;
@@ -571,7 +572,7 @@ gán, chứng chỉ còn hạn/có SAN đúng IP và `backend/.env` tồn tại.
 Vite dev server. Vite proxy API/WS vào backend loopback và WHEP
 `/front/whep`, `/rear/whep` vào MediaMTX `https://<IP>:8889` bằng chứng chỉ
 đã kiểm. Với `ROSBRIDGE_URL` trong `backend/.env`, backend duy trì kết nối tới
-Terminal R, subscribe `/odom`, `/cmd_out`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
+Terminal R, subscribe `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
 qua WebSocket `/ws`. Một lần `Ctrl+C` dừng cả backend lẫn Vite.
 
 Vite dev server phục vụ code hiện tại và hot reload; **không cần build trước
@@ -647,7 +648,7 @@ source /opt/ros/jazzy/setup.bash
 source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash
 ros2 topic info /map -v
 ros2 topic info /odom -v
-ros2 topic info /cmd_out -v
+ros2 topic info /cmd_vel -v
 ros2 topic info /cmd_in -v
 ros2 topic info /tf -v
 ros2 topic info /tf_static -v
@@ -656,7 +657,7 @@ ros2 topic info /tf_static -v
 Kỳ vọng `/map` có hai subscription của `robot_hmi_map_raster`. Để có ảnh bản đồ
 thật, còn cần `Publisher count: 1` trở lên. Nếu publisher bằng `0`, HMI sẽ báo
 đang chờ dữ liệu `/map`; đừng thử khởi động worker thứ hai.
-`/odom` và `/cmd_out` phải có publisher từ robot và subscription từ
+`/odom` và `/cmd_vel` phải có publisher từ robot và subscription từ
 `rosbridge_websocket`. `/cmd_in` có publisher từ rosbridge; không cần message
 điều khiển khi chỉ xem. Khi map và odom khác frame, `/tf` hoặc `/tf_static`
 phải cung cấp transform `map ← odom` như mục 4.3. Nếu rosbridge chưa hiện
@@ -673,7 +674,7 @@ nvm use
 (cd frontend && node --test test/rosMapPose.test.mjs && npm run lint && npm run build)
 ```
 
-Các lệnh này kiểm logic `/cmd_in`, `/cmd_out`, `/map`, `/odom`, TF và frontend
+Các lệnh này kiểm logic `/cmd_in`, `/cmd_vel`, `/map`, `/odom`, TF và frontend
 theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở mục 4–7.
 
 ## 7. Mở và kiểm tra trên máy xem web
@@ -735,7 +736,7 @@ theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở
 | Navigation/Mapping báo chờ `/map` | Chạy `ros2 topic info /map -v`: phải có publisher `nav_msgs/msg/OccupancyGrid` và hai subscriber `robot_hmi_map_raster`; kiểm `ROS_DOMAIN_ID`/DDS và `ROS_MAP_ENABLED=true` nếu không thấy subscriber. | Nguồn ROS → backend. |
 | Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, trạng thái `GET /api/ros-map`, request PNG; web kiểm revision mỗi giây và tự thử tải lại. Nếu publisher biến mất, backend xóa ảnh cache và chuyển về chờ. | ROS worker → API → browser. |
 | X/Y/góc quay trống hoặc `/odom` báo cũ | Kiểm publisher `/odom`, Terminal R ở cổng `9090`, `ROSBRIDGE_URL` trong `backend/.env`, `ROS_DOMAIN_ID`/DDS và log kết nối rosbridge. `/odom` phải tới đều trước khi hết hạn 1500 ms. | ROS `/odom` → rosbridge → backend `/ws`. |
-| Ô vận tốc luôn 0 | Kiểm robot publish `/cmd_out` kiểu `geometry_msgs/msg/Twist`, rosbridge subscribe đúng topic và message tới trong 1500 ms. | ROS `/cmd_out` → rosbridge → backend. |
+| Ô vận tốc luôn 0 | Kiểm robot publish `/cmd_vel` kiểu `geometry_msgs/msg/Twist`, rosbridge subscribe đúng topic và message tới trong 1500 ms. | ROS `/cmd_vel` → rosbridge → backend. |
 | Rosbridge báo không biết kiểu `/cmd_in` | Build `robot_hmi_msgs` ở mục 3.2 rồi source `ROBOT_HMI/ros2_ws/install/setup.bash` trong Terminal R trước khi launch rosbridge hệ thống. | ROS interface → rosbridge. |
 | Có X/Y/góc quay nhưng không thấy marker trên `/map` | So `header.frame_id` của `/odom` với frame của `/map`; nếu khác, kiểm TF `map ← odom` bằng `tf2_echo`. Pose cũ hoặc nằm ngoài lưới cũng không vẽ. | TF/định vị và phạm vi bản đồ. |
 | Robot báo `Stale` hoặc health ready `503` | Đây là robot mock/chưa xác minh source; không suy ra camera hỏng nếu video vẫn chạy. | Không dùng để cho phép motor thật. |
