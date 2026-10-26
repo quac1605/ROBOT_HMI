@@ -39,12 +39,7 @@ export function createMapActivationService({
                     state.activeMissionId) {
                     throw activationError('MODE_NOT_ALLOWED', 409);
                 }
-                if (state.motionInhibited !== false) {
-                    throw activationError('MOTION_INHIBITED_OR_UNKNOWN', 409);
-                }
-                if (state.rosConnected !== true || state.physicalEstopActive !== false) {
-                    throw activationError('ESTOP_ACTIVE_OR_UNKNOWN', 409);
-                }
+                if (state.rosConnected !== true) throw activationError('ROS_UNAVAILABLE', 409);
                 ticket = motionGate.enter();
                 motionGate.assert(ticket);
                 const jobId = randomUUID();
@@ -70,8 +65,7 @@ export function createMapActivationService({
             assertCurrent?.();
             const dispatchState = sharedRobotState.getSnapshot();
             if (dispatchState.mode !== 'idle' || dispatchState.activeMappingSessionId !== null ||
-                dispatchState.activeMissionId !== null || dispatchState.motionInhibited !== false ||
-                dispatchState.rosConnected !== true || dispatchState.physicalEstopActive !== false) {
+                dispatchState.activeMissionId !== null || dispatchState.rosConnected !== true) {
                 throw activationError('ACTIVATION_SUPERSEDED', 409);
             }
             // A new map cannot inherit the previous map's localization/pose.

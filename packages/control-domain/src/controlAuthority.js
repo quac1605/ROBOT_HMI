@@ -62,7 +62,8 @@ export function createControlAuthority({
         onCapacity() {
             if (resourceExhausted) return;
             resourceExhausted = true;
-            sharedRobotState.update({ motionInhibited: true, motionInhibitReason: 'CONTROL_RESOURCE_EXHAUSTED' });
+            sharedRobotState.update({ mode: 'fault', motionInhibited: true,
+                motionInhibitReason: 'CONTROL_RESOURCE_EXHAUSTED' });
             void stopTransaction({ requestId: uuid() }).catch(() => { /* Remain inhibited. */ });
         }
     });

@@ -28,7 +28,7 @@ function fixture() {
     const sent = [];
     const service = createCmdInService({
         publishers: [{ publish: message => sent.push(structuredClone(message)) }], now: () => NOW,
-        getSafetyState: () => ({ physicalEstopActive: false, motionInhibited: false, rosConnected: true }),
+        getSafetyState: () => ({ mode: 'idle', rosConnected: true }),
     });
     return { service, sent };
 }
@@ -97,15 +97,37 @@ test('target and original pose cannot change during mission', () => {
     assert.throws(() => service.setOriginalPose({ x: 1, y: 2, theta: 0 }), error => error.code === 'ORIGINAL_POSITION_DURING_MISSION');
 });
 
-test('unknown E-stop blocks AUTO target and initial pose without publishing', () => {
+test('AUTO requires ROS but does not depend on HMI E-stop or inhibit flags', () => {
     const sent = [];
-    const service = createCmdInService({ publishers: [{ publish: message => sent.push(message) }] });
+    let state = { mode: 'idle', rosConnected: false };
+    const service = createCmdInService({ publishers: [{ publish: message => sent.push(message) }],
+        getSafetyState: () => state });
     assert.throws(() => service.setTarget([{ x: 1, y: 2, theta: 0 }]),
-        error => error.code === 'ESTOP_ACTIVE_OR_UNKNOWN');
+        error => error.code === 'ROS_UNAVAILABLE');
     assert.throws(() => service.setOriginalPose({ x: 0, y: 0, theta: 0 }),
-        error => error.code === 'ESTOP_ACTIVE_OR_UNKNOWN');
+        error => error.code === 'ROS_UNAVAILABLE');
     assert.deepEqual(sent, []);
     assert.equal(service.getMode(), 'STOP');
+    state = { mode: 'idle', rosConnected: true, physicalEstopActive: null, motionInhibited: true };
+    service.setTarget([{ x: 1, y: 2, theta: 0 }]);
+    assert.equal(sent.at(-1).mode, 'AUTO');
+    state = { mode: 'teleop', rosConnected: true };
+    assert.throws(() => service.setTarget([{ x: 3, y: 4, theta: 0 }]),
+        error => error.code === 'MODE_NOT_ALLOWED');
+});
+
+test('AUTO API rejects disconnected rosbridge without retaining an unsent target or pose', () => {
+    const service = createCmdInService({
+        publishers: [{ publish: () => false }],
+        getSafetyState: () => ({ mode: 'idle', rosConnected: true }),
+    });
+    assert.throws(() => service.setTarget([{ x: 1, y: 2, theta: 0 }]),
+        error => error.code === 'ROS_UNAVAILABLE');
+    assert.deepEqual(service.getTarget(), []);
+    assert.equal(service.getMode(), 'STOP');
+    assert.throws(() => service.setOriginalPose({ x: 0, y: 0, theta: 0 }),
+        error => error.code === 'ROS_UNAVAILABLE');
+    assert.equal(service.getOriginalPosition(), null);
 });
 
 test('mission cancellation sends STOP', () => {
@@ -113,6 +135,24 @@ test('mission cancellation sends STOP', () => {
     service.onMotionCommand({ origin: 'mission', poses });
     service.onMotionCommand({ origin: 'cancel' });
     assert.deepEqual(sent, [packet('AUTO', 0, 0, stamped(poses)), packet('STOP')]);
+});
+
+test('mock mission progress/completion do not replay target or stop the real robot', () => {
+    const { service, sent } = fixture();
+    service.onMotionCommand({ origin: 'mission', poses });
+    service.onMotionCommand({ origin: 'mission', velocity: { linearX: 0.2, angularZ: 0 } });
+    service.onMotionCommand({ origin: 'stop' });
+    assert.deepEqual(sent, [packet('AUTO', 0, 0, stamped(poses))]);
+});
+
+test('rosbridge reconnection clears active mode and target', () => {
+    const { service, sent } = fixture();
+    service.onMotionCommand({ origin: 'mission', poses });
+    service.resetForConnection();
+    assert.equal(service.getMode(), 'STOP');
+    assert.deepEqual(service.getTarget(), []);
+    service.setMode('AUTO');
+    assert.deepEqual(sent.at(-1), packet('AUTO'));
 });
 
 test('navigation API publishes selected target and original pose immediately', async t => {
@@ -145,8 +185,8 @@ test('navigation API publishes selected target and original pose immediately', a
 
 test('control authority claim/release switches MANUAL to AUTO after zero command', async t => {
     const { service, sent } = fixture();
-    let state = { mode: 'idle', rosConnected: true, physicalEstopActive: false, motionInhibited: false,
-        motionInhibitReason: null, activeMissionId: null, activeMappingSessionId: null, velocity: ZERO };
+    let state = { mode: 'idle', rosConnected: true,
+        activeMissionId: null, activeMappingSessionId: null, velocity: ZERO };
     const sharedRobotState = { getSnapshot: () => structuredClone(state),
         update(patch) { state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }; } };
     const adapter = createMockRosAdapter({ setEvery: () => null, clearEvery: () => {},
@@ -167,20 +207,27 @@ test('control authority claim/release switches MANUAL to AUTO after zero command
     assert.ok(sent.some(message => message.mode === 'MANUAL' && message.joystick.v_m === 0));
 });
 
-test('rosbridge publisher replays latest command with zero velocity', () => {
+test('rosbridge publisher starts each connection with STOP and never replays the target', () => {
     const sockets = [];
+    const reconnectTimers = [];
     class FakeSocket extends EventEmitter {
         constructor() { super(); this.frames = []; sockets.push(this); }
         send(data) { this.frames.push(JSON.parse(data)); }
         terminate() { this.emit('close'); }
     }
     const client = createRosbridgeClient({ url: 'ws://127.0.0.1:9090', reconnectMs: 1000,
-        WebSocketImpl: FakeSocket, setTimer: () => null, clearTimer: () => {} });
-    const publisher = createRosbridgeCmdInPublisher({ client });
+        WebSocketImpl: FakeSocket, setTimer: fn => { reconnectTimers.push(fn); return null; }, clearTimer: () => {} });
+    let resets = 0;
+    const publisher = createRosbridgeCmdInPublisher({ client, onReconnect: () => { resets++; } });
     client.start();
-    publisher.publish(packet('MANUAL', 0.3));
     sockets[0].emit('open');
-    assert.deepEqual(sockets[0].frames[1].msg, packet('MANUAL'));
+    assert.deepEqual(sockets[0].frames[1].msg, packet('STOP'));
+    publisher.publish(packet('AUTO', 0, 0, stamped(poses)));
+    sockets[0].emit('close');
+    reconnectTimers.shift()();
+    sockets[1].emit('open');
+    assert.deepEqual(sockets[1].frames[1].msg, packet('STOP'));
+    assert.equal(resets, 2);
     publisher.dispose();
     client.dispose();
 });
@@ -201,15 +248,17 @@ test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom and TF'
         connectionRegistry: createFakeRegistry(), mapPersistence: { getReadyMap: async () => null }, assetStore: {},
     });
     t.after(async () => { runtime.dispose(); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); });
-    await waitFor(() => connections[0]?.length === 5, { label: 'rosbridge subscriptions' });
-    assert.deepEqual(connections[0].map(op => [op.op, op.topic]).sort(), [
+    await waitFor(() => connections[0]?.length >= 6, { label: 'rosbridge subscriptions and STOP' });
+    assert.deepEqual(connections[0].slice(0, 5).map(op => [op.op, op.topic]).sort(), [
         ['advertise', '/cmd_in'], ['subscribe', '/cmd_vel'], ['subscribe', '/odom'],
         ['subscribe', '/tf'], ['subscribe', '/tf_static'],
     ]);
     assert.throws(() => runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]),
-        error => error.code === 'ESTOP_ACTIVE_OR_UNKNOWN');
-    assert.equal(connections[0].some(op => op.op === 'publish'), false);
-    runtime.cmdInService.emergencyStop();
-    const published = await waitFor(() => connections[0].find(op => op.op === 'publish'), { label: '/cmd_in publish' });
-    assert.deepEqual(published.msg, packet('STOP'));
+        error => error.code === 'ROS_UNAVAILABLE');
+    assert.deepEqual(connections[0][5].msg, packet('STOP'));
+    runtime.sharedRobotState.update({ rosConnected: true });
+    runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]);
+    const published = await waitFor(() => connections[0].find(op => op.op === 'publish' && op.msg.mode === 'AUTO'),
+        { label: '/cmd_in AUTO publish' });
+    assert.equal(published.msg.target.length, 1);
 });

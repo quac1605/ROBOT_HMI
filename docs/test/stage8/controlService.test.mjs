@@ -118,37 +118,37 @@ test('N8-03: acquire idempotent; requestId đổi payload/operation bị conflic
   service.dispose();
 });
 
-test('N8-04: acquire guard ma trận: E-stop, inhibit, ROS false, stale transport, mode khác idle', async () => {
+test('N8-04: acquire guard dùng ROS, telemetry và mode; không dùng cờ E-stop/inhibit', async () => {
   const { service, sharedRobotState, telemetry } = setupServiceFixture();
   const sid = service.createSession();
 
-  // 1. E-Stop active
-  sharedRobotState.update({ physicalEstopActive: true });
+  // Robot offline vẫn chặn nhận quyền lái.
+  telemetry.setScenario('offline');
   await assert.rejects(async () => {
-    await service.acquireControl({ requestId: 'r-estop' }, sid);
+    await service.acquireControl({ requestId: 'r-offline' }, sid);
   });
-  sharedRobotState.update({ physicalEstopActive: false });
+  telemetry.setScenario('online');
 
-  // 2. Motion inhibited
-  sharedRobotState.update({ motionInhibited: true, motionInhibitReason: 'TEST' });
-  await assert.rejects(async () => {
-    await service.acquireControl({ requestId: 'r-inhibit' }, sid);
-  });
-  sharedRobotState.update({ motionInhibited: false, motionInhibitReason: null });
-
-  // 3. Mode navigating
+  // Mode navigating chặn manual.
   sharedRobotState.update({ mode: 'navigating' });
   await assert.rejects(async () => {
     await service.acquireControl({ requestId: 'r-nav' }, sid);
   });
   sharedRobotState.update({ mode: 'idle' });
 
-  // 4. Stale telemetry
+  // Telemetry cũ chặn manual.
   telemetry.setScenario('stale');
   await assert.rejects(async () => {
     await service.acquireControl({ requestId: 'r-stale' }, sid);
   });
   telemetry.setScenario('online');
+
+  // Hai cờ legacy không còn quyết định quyền gửi /cmd_in.
+  sharedRobotState.update({ physicalEstopActive: null,
+    motionInhibited: true, motionInhibitReason: 'LEGACY_UNKNOWN' });
+  const lease = await service.acquireControl({ requestId: 'r-no-legacy-gate' }, sid);
+  assert.ok(lease.leaseId);
+  await service.releaseControl({ requestId: 'r-no-legacy-release', leaseId: lease.leaseId }, sid);
 
   service.dispose();
 });
@@ -347,6 +347,10 @@ test('N8-16: selector toàn bộ reason, các ranh giới thời gian, camera po
   const ok = selectCanDrive({ authenticated: true, control: validControl, robot: validRobot, camera: validCamera, now });
   assert.equal(ok.allowed, true);
   assert.deepEqual(ok.reasons, []);
+  const legacyFlags = selectCanDrive({ authenticated: true, control: validControl,
+    robot: { ...validRobot, snapshot: { ...validRobot.snapshot,
+      physicalEstopActive: null, motionInhibited: true } }, camera: validCamera, now });
+  assert.equal(legacyFlags.allowed, true);
 
   // 2. Unauthenticated -> AUTH_REQUIRED
   const unauth = selectCanDrive({ authenticated: false, control: validControl, robot: validRobot, camera: validCamera, now });
@@ -373,16 +377,16 @@ test('N8-16: selector toàn bộ reason, các ranh giới thời gian, camera po
   assert.equal(staleCam.allowed, false);
   assert.ok(staleCam.reasons.includes('CAMERA_NOT_FRESH'));
 
-  // 7. Robot disconnect / E-stop active
-  const estop = selectCanDrive({
+  // 7. Robot disconnect vẫn chặn lái.
+  const disconnected = selectCanDrive({
     authenticated: true,
     control: validControl,
-    robot: { ...validRobot, snapshot: { ...validRobot.snapshot, physicalEstopActive: true } },
+    robot: { ...validRobot, snapshot: { ...validRobot.snapshot, rosConnected: false } },
     camera: validCamera,
     now,
   });
-  assert.equal(estop.allowed, false);
-  assert.ok(estop.reasons.some(r => r.includes('ESTOP') || r.includes('ROBOT')));
+  assert.equal(disconnected.allowed, false);
+  assert.ok(disconnected.reasons.includes('ROS_UNAVAILABLE'));
 
   // 8. Fail-closed: input rỗng hoặc thiếu field
   const missing = selectCanDrive({ authenticated: true, control: {}, robot: {}, camera: {}, now });

@@ -23,8 +23,6 @@ const REASON_MESSAGES = {
   ROBOT_UNKNOWN: 'Chưa có trạng thái robot.',
   TRANSPORT_UNHEALTHY: 'Trạng thái robot đã cũ hoặc mất kết nối.',
   ROS_UNAVAILABLE: 'Nguồn trạng thái robot chưa sẵn sàng.',
-  ESTOP_ACTIVE_OR_UNKNOWN: 'Chưa có tín hiệu xác nhận robot sẵn sàng điều khiển.',
-  MOTION_INHIBITED_OR_UNKNOWN: 'Robot đang khóa chuyển động hoặc chưa rõ trạng thái khóa.',
   MISSION_ACTIVE_OR_UNKNOWN: 'Robot đang có nhiệm vụ. Dừng nhiệm vụ trước khi bật manual.',
   MAPPING_ACTIVE_OR_UNKNOWN: 'Đang có phiên mapping. Hoàn tất và lưu phiên trước khi bật manual.',
   MODE_NOT_ALLOWED: 'Robot chưa ở chế độ nghỉ để nhận quyền manual.',

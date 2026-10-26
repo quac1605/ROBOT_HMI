@@ -470,21 +470,19 @@ ros2 topic echo /cmd_vel --once  # chỉ chạy khi có publisher; lệnh đợi
 liệu của topic này. Đây là lệnh vận tốc do node ROS phát, không phải phép đo
 từ bánh xe. Sau khi Terminal R và A đã chạy, kiểm thêm
 `ros2 topic info /cmd_in -v`: rosbridge sẽ advertise topic kiểu
-`robot_hmi_msgs/msg/CmdIn`. Backend chỉ publish message `/cmd_in` khi có lệnh
-được chấp nhận; việc chưa thấy message trên topic lúc chỉ xem bản đồ/camera là
-bình thường. Không gửi lệnh thử tới robot chỉ để kiểm việc khởi động web.
-Khi có đủ xác nhận an toàn, trên NavigationPage bật manual phát `MANUAL`, tắt
+`robot_hmi_msgs/msg/CmdIn`. Khi rosbridge vừa kết nối, backend phát một gói
+`STOP` với vận tốc 0 và `target=[]`; sau đó chỉ phát khi có lệnh được chấp nhận.
+Không gửi lệnh thử tới robot chỉ để kiểm việc khởi động web.
+Khi ROS và điều kiện điều khiển của HMI sẵn sàng, trên NavigationPage bật manual phát `MANUAL`, tắt
 manual phát `AUTO`; chọn điểm hiện tại/điểm đích cập nhật
 `original_poss`/`target` ngay qua API. Dừng mapping, yêu cầu dừng hoặc hủy
 mission phát `STOP`.
 
-**Nếu switch manual báo “Chưa có tín hiệu xác nhận robot sẵn sàng điều khiển”:**
-backend hiện chưa subscribe nguồn E-stop và quyền chuyển động từ robot.
-`/odom` và `/cmd_vel` không cung cấp hai xác nhận này; vì vậy manual, lệnh
-`AUTO` chứa đích và cập nhật vị trí ban đầu qua API phải bị chặn. Kiểm
-`ros2 topic list -t` để tìm topic an toàn do robot công bố, rồi tích hợp trạng
-thái đó vào backend. Không sửa giá trị
-`physicalEstopActive` hoặc `motionInhibited` thành `false` chỉ để mở nút.
+HMI không yêu cầu topic E-stop riêng để bật manual; nút E-stop vật lý và quyền
+thực thi `/cmd_in` do robot xử lý. Nếu switch vẫn bị khóa, kiểm tra `/odom` còn
+mới, camera đang chọn có frame mới, robot ở chế độ idle và không có lease hoặc
+yêu cầu dừng đang chờ. Sau khi mất rồi nối lại rosbridge, HMI trở về `STOP`;
+cần chọn lại mode hoặc gửi lại điểm đích.
 
 ## 5. Khởi động theo thứ tự: tối đa năm terminal
 

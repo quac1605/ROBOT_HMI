@@ -49,9 +49,10 @@ export function createServerRuntime(env = process.env) {
         lifecycle.invalidateAll('DATABASE_UNAVAILABLE');
         // Stop command authority before any future DB recovery.
         try { robotRuntime?.adapter.ensureStopped(); } catch { /* already stopped */ }
+        try { robotRuntime?.cmdInService.emergencyStop(); } catch { /* rosbridge may be offline */ }
         try {
           robotRuntime?.sharedRobotState.update({
-            motionInhibited: true, motionInhibitReason: 'DATABASE_UNAVAILABLE',
+            mode: 'fault', motionInhibited: true, motionInhibitReason: 'DATABASE_UNAVAILABLE',
           });
         } catch { /* shutdown may already have disposed the runtime */ }
       };

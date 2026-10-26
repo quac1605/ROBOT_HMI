@@ -1,4 +1,4 @@
-/** Build and publish accepted /cmd_in commands. No live command is emitted at startup. */
+/** Build and publish accepted /cmd_in commands. Each rosbridge connection begins with STOP. */
 import {
     CmdInModeSchema, PlanarPoseSchema, PoseStampedSchema, SetTargetRequestSchema,
     buildCmdInMessage, poseToPoseStamped,
@@ -19,12 +19,14 @@ export function createCmdInService({
     let disposed = false;
 
     function publish(velocity = ZERO) {
-        if (disposed) return;
+        if (disposed) return false;
         const message = buildCmdInMessage({ mode, velocity, target, originalPosition });
+        let delivered = false;
         for (const publisher of publishers) {
-            try { publisher.publish(message); }
+            try { if (publisher.publish(message) !== false) delivered = true; }
             catch (error) { logger?.warn?.({ err: error }, 'cmd_in publish failed'); }
         }
+        return delivered;
     }
 
     function setMode(nextMode) {
@@ -34,41 +36,55 @@ export function createCmdInService({
         publish(ZERO);
     }
 
-    function assertAutoSafe() {
+    function assertAutoReady() {
         const state = getSafetyState();
-        if (state?.physicalEstopActive !== false) throw conflict('ESTOP_ACTIVE_OR_UNKNOWN');
-        if (state.motionInhibited !== false) throw conflict('MOTION_INHIBITED_OR_UNKNOWN');
-        if (state.rosConnected !== true) throw conflict('ROS_UNAVAILABLE');
+        if (state?.rosConnected !== true) throw conflict('ROS_UNAVAILABLE');
+        if (state.mode !== 'idle') throw conflict('MODE_NOT_ALLOWED');
     }
 
     function setTarget(raw) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('TARGET_DURING_MISSION');
-        assertAutoSafe();
+        assertAutoReady();
         const stamp = now();
-        target = Array.isArray(raw) && raw.length > 0 && raw.every(pose => pose?.header)
+        const nextTarget = Array.isArray(raw) && raw.length > 0 && raw.every(pose => pose?.header)
             ? raw.map(pose => PoseStampedSchema.parse(pose))
             : SetTargetRequestSchema.parse({ target: raw }).target.map(pose => poseToPoseStamped(pose, { stamp }));
+        const previous = { mode, target };
+        target = nextTarget;
         mode = 'AUTO';
-        publish(ZERO);
+        if (!publish(ZERO)) {
+            mode = previous.mode;
+            target = previous.target;
+            throw conflict('ROS_UNAVAILABLE');
+        }
         return structuredClone(target);
     }
 
     function setOriginalPose(raw) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('ORIGINAL_POSITION_DURING_MISSION');
-        assertAutoSafe();
+        assertAutoReady();
+        let nextPosition, nextPlanar;
         if (raw?.header) {
-            originalPosition = PoseStampedSchema.parse(raw);
-            const q = originalPosition.pose.orientation;
-            originalPlanar = { x: originalPosition.pose.position.x, y: originalPosition.pose.position.y,
+            nextPosition = PoseStampedSchema.parse(raw);
+            const q = nextPosition.pose.orientation;
+            nextPlanar = { x: nextPosition.pose.position.x, y: nextPosition.pose.position.y,
                 theta: 2 * Math.atan2(q.z, q.w) };
         } else {
-            originalPlanar = PlanarPoseSchema.parse(raw);
-            originalPosition = poseToPoseStamped(originalPlanar, { stamp: now() });
+            nextPlanar = PlanarPoseSchema.parse(raw);
+            nextPosition = poseToPoseStamped(nextPlanar, { stamp: now() });
         }
+        const previous = { mode, originalPosition, originalPlanar };
+        originalPlanar = nextPlanar;
+        originalPosition = nextPosition;
         mode = 'AUTO';
-        publish(ZERO);
+        if (!publish(ZERO)) {
+            mode = previous.mode;
+            originalPosition = previous.originalPosition;
+            originalPlanar = previous.originalPlanar;
+            throw conflict('ROS_UNAVAILABLE');
+        }
         return { ...originalPlanar };
     }
 
@@ -80,6 +96,12 @@ export function createCmdInService({
         setOriginalPosition: setOriginalPose,
         getOriginalPosition: () => (originalPlanar ? { ...originalPlanar } : null),
         getMode: () => mode,
+        // Kết nối ROS mới không được kế thừa AUTO target hoặc vận tốc cũ.
+        // originalPosition giữ lại cho UI; người dùng phải gửi lại target/mode.
+        resetForConnection() {
+            mode = 'STOP';
+            target = [];
+        },
         onMotionCommand({ origin, velocity = ZERO, poses }) {
             if (origin === 'mission') {
                 if (Array.isArray(poses) && poses.length) {
@@ -87,8 +109,8 @@ export function createCmdInService({
                     target = poses.map(pose => poseToPoseStamped(
                         { x: pose.x, y: pose.y, theta: pose.yaw }, { stamp }));
                     mode = 'AUTO';
+                    publish(ZERO);
                 }
-                if (mode === 'AUTO') publish(ZERO);
             } else if (origin === 'teleop') {
                 // Only an accepted lease or mapping session may have selected a drive mode.
                 if (mode === 'MANUAL' || mode === 'SLAM') publish(velocity);
@@ -96,7 +118,9 @@ export function createCmdInService({
             } else if (origin === 'cancel') {
                 setMode('STOP');
             } else if (origin === 'stop') {
-                publish(ZERO);
+                // Kết thúc mission mô phỏng không phải phản hồi hoàn thành từ robot.
+                // Không phát lại AUTO target cũ hay STOP ngoài ý định người dùng.
+                if (mode === 'MANUAL' || mode === 'SLAM') publish(ZERO);
             }
         },
         onRobotState(state) {

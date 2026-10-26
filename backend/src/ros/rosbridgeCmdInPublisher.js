@@ -6,28 +6,28 @@
  * rosbridge phải chạy trong terminal đã source ros2_ws/install/setup.bash, nếu không
  * nó không biết kiểu robot_hmi_msgs/msg/CmdIn và từ chối advertise.
  *
- * Chỉ giữ gói mới nhất: gói phát lúc mất kết nối bị bỏ, không xếp hàng.
- * Khi nối lại, phát lại gói mới nhất nhưng với joystick 0, để robot không nhận một lệnh chạy đã cũ
- * (target và original_poss giữ nguyên).
+ * Gói phát lúc mất kết nối bị bỏ, không xếp hàng. Mỗi lần mở kết nối mới,
+ * phát STOP với target rỗng; không phát lại mode, vận tốc hay đích cũ.
  * Phải tạo trước client.start() vì topic được advertise lúc mở kết nối.
  */
-import { CMD_IN_TOPIC, CMD_IN_ROS_TYPE, toRosCmdIn } from '@robot-hmi/contracts/cmdIn';
+import { CMD_IN_TOPIC, CMD_IN_ROS_TYPE, buildCmdInMessage, toRosCmdIn } from '@robot-hmi/contracts/cmdIn';
 
-export function createRosbridgeCmdInPublisher({ client }) {
-    let latest = null;
+export function createRosbridgeCmdInPublisher({ client, onReconnect = null }) {
     let disposed = false;
 
     client.advertise(CMD_IN_TOPIC, {
         type: CMD_IN_ROS_TYPE,
-        onReconnect: () => (disposed || !latest ? null
-            : toRosCmdIn({ ...latest, joystick: { v_m: 0, v_rad: 0 } })),
+        onReconnect: () => {
+            if (disposed) return null;
+            onReconnect?.();
+            return buildCmdInMessage({ mode: 'STOP' });
+        },
     });
 
     return {
         publish(message) {
-            if (disposed) return;
-            latest = message;
-            client.publish(CMD_IN_TOPIC, toRosCmdIn(message));
+            if (disposed) return false;
+            return client.publish(CMD_IN_TOPIC, toRosCmdIn(message));
         },
         // Client thuộc runtime (dùng chung với rosStatusService), publisher không đóng nó.
         dispose() { disposed = true; },

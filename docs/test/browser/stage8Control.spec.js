@@ -488,17 +488,15 @@ test('C8-13: manual stop lúc navigation đang thực thi: mission canceling -> 
   expect(vel).toBe(0);
 });
 
-test('C8-14: E-stop/inhibit không acquire; đủ reasons đúng', async ({ page }) => {
+test('C8-14: mất ROS chặn acquire, kết nối lại mở nút', async ({ page }) => {
   await openNavigation(page);
   const acquireBtn = page.getByTestId('manual-mode-toggle');
   await expect(acquireBtn).toBeEnabled();
 
-  // Kích hoạt E-stop vật lý
-  await page.evaluate(() => window.testClient._sharedRobotState.update({ physicalEstopActive: true }));
+  await page.evaluate(() => window.testClient.setDemoScenario('offline'));
   await expect(acquireBtn).toBeDisabled();
 
-  // Hủy E-stop vật lý -> acquire button mở lại
-  await page.evaluate(() => window.testClient._sharedRobotState.update({ physicalEstopActive: false }));
+  await page.evaluate(() => window.testClient.setDemoScenario('online'));
   await expect(acquireBtn).toBeEnabled();
 });
 
@@ -603,19 +601,18 @@ for (const exit of ['route', 'logout']) {
   });
 }
 
-test('U8-08: thu hồi quyền/unknown E-stop không mở lái dù camera fresh', async ({ page }) => {
+test('U8-08: chưa có lease và mất ROS không mở lái dù camera fresh', async ({ page }) => {
   await openNavigation(page);
 
   // 1. Chưa acquire: joystick disabled dù camera fresh.
   await expectJoystickEnabled(page, false);
 
-  // 2. Unknown E-stop: fail closed, khóa acquire và joystick.
-  await page.evaluate(() => window.testClient._sharedRobotState.update({ physicalEstopActive: null }));
+  // Mất ROS chặn acquire và joystick.
+  await page.evaluate(() => window.testClient.setDemoScenario('offline'));
   await expect(page.getByTestId('manual-mode-toggle')).toBeDisabled();
   await expectJoystickEnabled(page, false);
 
-  // 3. Khôi phục physicalEstopActive = false -> mở lại nút acquire
-  await page.evaluate(() => window.testClient._sharedRobotState.update({ physicalEstopActive: false }));
+  await page.evaluate(() => window.testClient.setDemoScenario('online'));
   await expect(page.getByTestId('manual-mode-toggle')).toBeEnabled();
 });
 

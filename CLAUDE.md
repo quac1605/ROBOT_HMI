@@ -33,7 +33,7 @@ HMI vẫn publish `/cmd_in`; nguồn vận tốc hiển thị đã chuyển sang
 - `/cmd_in` dùng `robot_hmi_msgs/msg/CmdIn` với mode chữ hoa, `target: PoseStamped[]`, `joystick.v_m/v_rad` và `original_poss: PoseStamped`. `header.stamp = 0` đánh dấu pose ban đầu chưa được chọn. Build: `source /opt/ros/jazzy/setup.bash && cd ros2_ws && colcon build --packages-select robot_hmi_msgs`. rosbridge, `ros2 topic echo` và node robot đều phải source `ros2_ws/install/setup.bash`.
 - Bắt đầu mapping → `SLAM`; dừng/lưu mapping → `STOP`. Bật switch manual → `MANUAL`; tắt switch và trả lease → `AUTO`. Chọn điểm hiện tại hoặc đích cập nhật `original_poss`/`target` và phát `AUTO` ngay. Bấm Yêu cầu dừng hoặc hủy mission → `STOP`.
 - Nhả joystick gửi stop an toàn với `keepMode: true` và giữ mode; trả lease manual chủ động chuyển `AUTO`. `original_poss` chỉ giữ trong bộ nhớ backend; chưa nhập thì tạo mission trả `409 ORIGINAL_POSITION_REQUIRED`.
-- `/cmd_in` chỉ phát khi có lệnh được chấp nhận; `AUTO` luôn gửi joystick 0; nối lại rosbridge phát lại gói cuối với joystick 0.
+- `/cmd_in` phát `STOP` với target rỗng khi rosbridge mở kết nối; sau đó chỉ phát khi có lệnh được chấp nhận. `AUTO` luôn gửi joystick 0; nối lại không phát lại đích cũ. HMI không dùng `physicalEstopActive`/`motionInhibited` để cho phép gửi lệnh.
 - Node `mpc_controller` hiện advertise `/cmd_vel` kiểu `geometry_msgs/msg/Twist`; HMI subscribe để hiển thị lệnh vận tốc. Phía robot nhận `/cmd_in` là hợp đồng riêng.
 
 ## Môi trường đã setup (2026-10-19)

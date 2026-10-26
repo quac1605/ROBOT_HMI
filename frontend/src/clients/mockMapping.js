@@ -197,7 +197,6 @@ export function createMockMappingService({
       }
 
       if (robotState.activeMissionId !== null || robotState.activeMappingSessionId !== null ||
-          robotState.motionInhibited !== false || robotState.physicalEstopActive !== false ||
           robotState.rosConnected !== true) {
         throw appError('MAPPING_START_BLOCKED', 'Robot chưa đủ điều kiện bắt đầu mapping.');
       }
@@ -242,8 +241,7 @@ export function createMockMappingService({
             motionGate.assert(startTicket);
             const beforeStart = sharedRobotState.getSnapshot();
             if (beforeStart.mode !== 'idle' || beforeStart.activeMappingSessionId !== mappingSessionId ||
-                beforeStart.activeMissionId !== null || beforeStart.motionInhibited !== false ||
-                beforeStart.rosConnected !== true || beforeStart.physicalEstopActive !== false) {
+                beforeStart.activeMissionId !== null || beforeStart.rosConnected !== true) {
               throw appError('MAPPING_START_SUPERSEDED', 'Trạng thái robot đã đổi trong lúc khởi động.');
             }
             activeSession.status = 'mapping';

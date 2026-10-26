@@ -35,8 +35,8 @@ function createInitialRobotState() {
         activeMap: null,
         activeMappingSessionId: null,
         activeMissionId: null,
-        motionInhibited: true,
-        motionInhibitReason: 'STARTUP_UNINITIALIZED',
+        motionInhibited: false,
+        motionInhibitReason: null,
         pose: null,
         mapPose: null,
         poseSourceUpdateAgeMs: null,
@@ -95,10 +95,17 @@ export function createRobotRuntime({
         reconnectMs: rosStatusSpec.bridge.reconnect_ms,
         logger,
     }) : null;
-    const cmdInPublishers = rosbridge ? [createRosbridgeCmdInPublisher({ client: rosbridge })] : [];
-    const cmdInService = createCmdInService({
+    let cmdInService = null;
+    const cmdInPublishers = rosbridge ? [createRosbridgeCmdInPublisher({
+        client: rosbridge,
+        onReconnect: () => cmdInService?.resetForConnection(),
+    })] : [];
+    cmdInService = createCmdInService({
         publishers: cmdInPublishers, logger,
-        getSafetyState: () => sharedRobotState.getSnapshot(),
+        getSafetyState: () => {
+            const state = sharedRobotState.getSnapshot();
+            return { ...state, rosConnected: state.rosConnected && (!rosbridge || rosbridge.isConnected()) };
+        },
     });
     // Vào phiên tạo bản đồ thì /cmd_in chuyển sang mode slam.
     const unsubscribeCmdInRobotState = sharedRobotState.subscribe(state => cmdInService.onRobotState(state));
@@ -114,7 +121,7 @@ export function createRobotRuntime({
     const telemetry = {
         getControlState: () => ({
             snapshot: sharedRobotState.getSnapshot(),
-            transportStale: false,
+            transportStale: rosbridge ? !rosbridge.isConnected() : false,
         }),
     };
 

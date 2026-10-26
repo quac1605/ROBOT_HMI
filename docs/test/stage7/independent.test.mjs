@@ -117,8 +117,6 @@ test('I7-06: completed job event thắng GET timeout, không hồi sinh activati
 
 for (const [name, patch, code] of [
   ['fault', { mode: 'fault' }, 'ROBOT_FAULT'],
-  ['E-stop', { physicalEstopActive: true }, 'ESTOP_NOT_CLEAR'],
-  ['inhibit', { motionInhibited: true, motionInhibitReason: 'EXTERNAL_LOCK' }, 'MOTION_INHIBITED'],
 ]) test('I7-07: runtime ' + name + ' kết thúc mission và zero velocity', async t => {
   const c = await client(t);
   const accepted = await c.createMission(request());
@@ -208,14 +206,14 @@ test('I7-13: ma trận state machine; terminal không quay về executing/cancel
   }
 });
 
-test('I7-14: thiếu cờ khóa chuyển động không được coi là đã cho phép chạy', async t => {
+test('I7-14: cờ khóa chuyển động không còn quyết định admission; schema vẫn strict', async t => {
   const c = await client(t);
   const state = await c.getRobotState();
   const { motionInhibited: omitted, ...incomplete } = state;
   assert.equal(omitted, false);
   assert.equal(RobotStateSchema.safeParse(incomplete).success, false);
   assert.equal(checkMissionPreconditions({ robotSnapshot: incomplete,
-    mapId: 'map-demo', mapRevision: 'rev-1' }).ok, false);
+    mapId: 'map-demo', mapRevision: 'rev-1' }).ok, true);
   assert.equal(RobotStateSchema.safeParse({ ...state, localization: { ...state.localization, typo: 1 } }).success, false);
 });
 

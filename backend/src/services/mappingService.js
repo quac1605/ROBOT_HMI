@@ -59,8 +59,7 @@ export function createMappingService({
             const gate = mappingDriveGate.getState();
             if (gate?.mappingSessionId !== reservedId || gate.phase !== 'starting' ||
                 state.activeMappingSessionId !== reservedId || state.activeMissionId !== null ||
-                state.mode !== 'idle' || state.motionInhibited !== false ||
-                state.rosConnected !== true || state.physicalEstopActive !== false) {
+                state.mode !== 'idle' || state.rosConnected !== true) {
                 throw conflict('MAPPING_START_SUPERSEDED');
             }
         }
@@ -74,8 +73,7 @@ export function createMappingService({
             const gate = mappingDriveGate.getState();
             if (gate?.mappingSessionId !== reservedId || gate.phase !== 'starting' ||
                 state.activeMappingSessionId !== reservedId || state.activeMissionId !== null ||
-                state.mode !== 'mapping' || state.motionInhibited !== false ||
-                state.rosConnected !== true || state.physicalEstopActive !== false) {
+                state.mode !== 'mapping' || state.rosConnected !== true) {
                 throw conflict('MAPPING_START_SUPERSEDED');
             }
         }
@@ -90,9 +88,7 @@ export function createMappingService({
                     const state = sharedRobotState.getSnapshot();
                     if (state.mode !== 'idle' || state.activeMappingSessionId !== null ||
                         state.activeMissionId !== null) throw conflict('MODE_NOT_ALLOWED');
-                    if (state.motionInhibited !== false) throw conflict('MOTION_INHIBITED_OR_UNKNOWN');
                     if (state.rosConnected !== true) throw conflict('ROS_UNAVAILABLE');
-                    if (state.physicalEstopActive !== false) throw conflict('ESTOP_ACTIVE_OR_UNKNOWN');
                     ticket = motionGate.enter();
                     const id = randomUUID();
                     mappingDriveGate.beginSession(id);

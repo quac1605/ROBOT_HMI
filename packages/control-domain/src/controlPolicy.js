@@ -55,8 +55,8 @@ export function controlRobotReasons(snapshot, transportStale, phase = 'acquire',
     if (!snapshot) return ['ROBOT_UNKNOWN'];
     if (transportStale !== false) reasons.push('TRANSPORT_UNHEALTHY');
     if (snapshot.rosConnected !== true) reasons.push('ROS_UNAVAILABLE');
-    if (snapshot.physicalEstopActive !== false) reasons.push('ESTOP_ACTIVE_OR_UNKNOWN');
-    if (snapshot.motionInhibited !== false) reasons.push('MOTION_INHIBITED_OR_UNKNOWN');
+    // HMI chỉ quản lý quyền điều khiển và độ mới của kết nối. E-stop vật lý và
+    // quyền cấp nguồn thuộc bộ điều khiển robot, không có telemetry ở đây.
     if (snapshot.activeMissionId !== null) reasons.push('MISSION_ACTIVE_OR_UNKNOWN');
 
     if (context?.kind === 'mapping') {

@@ -227,7 +227,7 @@ Người dùng không chọn `mode` trực tiếp. Backend suy ra `mode` từ đ
 | Bắt đầu mission | `POST /api/missions` | `AUTO` | Các waypoint dạng PoseStamped | `(0; 0)` |
 | Dừng/lưu mapping, Yêu cầu dừng, hủy mission | Stop hoặc cancel | `STOP` | `[]` | `(0; 0)` |
 
-Quy tắc chuyển `mode`: **mode chỉ đổi khi người dùng chọn mode khác** (các dòng có mode cụ thể ở bảng trên). Mọi việc khác chỉ phát lại mode hiện tại với joystick `(0; 0)`.
+Quy tắc chuyển `mode`: lựa chọn của người dùng đổi mode; kết nối rosbridge mới đưa `/cmd_in` về `STOP`. Nhả joystick giữ mode hiện tại với joystick `(0; 0)`. Tiến độ mission mô phỏng không đổi `/cmd_in` vì không phải phản hồi của robot thật.
 
 - Giao diện cho nhập/chọn lại vị trí ước lượng trước mission; `PUT /api/navigation/original-position` nhận `{ "original_poss": { "x": ..., "y": ..., "theta": ... } }` (theta rad), backend chuyển sang `PoseStamped` và phát ngay. Chưa nhập thì `POST /api/missions` trả `409 ORIGINAL_POSITION_REQUIRED`.
 - Lệnh vận tốc 0 giữ mode hiện tại. Trả quyền manual bằng switch thì backend chuyển `AUTO` sau khi ghi vận tốc 0. Hết hạn quyền lái ngoài ý định của người dùng giữ mode cùng vận tốc 0.
@@ -335,7 +335,7 @@ Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau mộ
 - Client thử nối lại sau `bridge.reconnect_ms` (2000 ms) cho tới khi được.
 - Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và `/cmd_in`.
 - Gói `/cmd_in` phát trong lúc mất kết nối bị bỏ, không xếp hàng.
-- Khi nối lại, backend phát lại gói `/cmd_in` mới nhất nhưng với joystick `(0; 0)` (giữ nguyên `mode`, `target`, `original_poss`), để robot không nhận lại một lệnh chạy đã cũ.
+- Khi bắt đầu hoặc nối lại kết nối, backend phát `STOP`, joystick `(0; 0)`, `target=[]` và xóa mode/target đang lưu trong `cmdInService`. Không phát lại lệnh `AUTO` hoặc `MANUAL` cũ; người dùng phải chọn mode hoặc gửi đích mới.
 
 ### 5.4 Frontend ↔ backend
 
@@ -484,7 +484,7 @@ if __name__ == '__main__':
 
 - **Nhả joystick không đổi mode.** Frontend gọi `POST /api/control/stop` với `keepMode: true`, nên `/cmd_in` giữ `SLAM`/`MANUAL` với joystick `(0; 0)`. Nút "Yêu cầu dừng", phím Space, dừng mapping và hủy nhiệm vụ phát `STOP`.
 - **Ở `AUTO`, joystick luôn là `(0; 0)`; robot tự đi theo `target`.** Tiến trình nhiệm vụ trong backend hiện là mô phỏng; vận tốc mô phỏng không được đưa xuống robot.
-- **Chưa lái được từ giao diện khi nối ROS thật.** `/odom` làm `rosConnected=true`, nhưng `motionInhibited` vẫn là `true` và `physicalEstopActive` vẫn là `null` vì chưa có topic nào cung cấp. Nhận quyền lái, tạo nhiệm vụ, chọn đích AUTO và cập nhật vị trí ban đầu qua API vì vậy bị từ chối; đường dừng (`stop`) vẫn hoạt động (mục 13.1). Cần tích hợp trạng thái an toàn từ robot, không ép hai cờ này thành `false`.
+- **HMI không dùng hai cờ E-stop và motion inhibit để xét quyền gửi `/cmd_in`.** Robot chịu trách nhiệm E-stop vật lý và quyết định thực thi lệnh. HMI vẫn yêu cầu ROS còn mới, đúng mode/lease, và khóa thao tác khi đang dừng hoặc gặp lỗi. Camera còn mới vẫn là điều kiện cho manual. `ROBOT_ADAPTER=mock` nên kết quả navigation/mapping trên UI chưa phải xác nhận từ robot thật.
 - **Định dạng `/cmd_in` chưa được nhóm robot xác nhận** (mục 13.4).
 
 ---
@@ -503,7 +503,7 @@ if __name__ == '__main__':
 | `backend/src/ros/occupancy_map_worker.py`, `backend/src/ros/rosMapService.js` | Subscribe `/map` qua DDS, tạo ảnh PNG và metadata có frame bản đồ hiện tại. |
 | `frontend/src/components/navigation/RosNavigationWorkspace.jsx`, `frontend/src/utils/rosMapPose.js` | Chọn pose đúng frame, kiểm độ mới/phạm vi lưới và hiển thị marker/hướng trên bản đồ ROS. |
 | `backend/src/services/cmdInService.js` | Chọn `mode` và dựng gói `/cmd_in`. |
-| `backend/src/ros/rosbridgeCmdInPublisher.js` | Advertise `/cmd_in`, phát gói qua client dùng chung, phát lại gói cuối với joystick 0 khi nối lại. |
+| `backend/src/ros/rosbridgeCmdInPublisher.js` | Advertise `/cmd_in`, phát gói qua client dùng chung, gửi `STOP` với target rỗng mỗi khi mở kết nối. |
 | `backend/src/ros/mockRosAdapter.js` | Hook `onMotionCommand({ origin, velocity, poses? })` sau mỗi lệnh đã ghi. |
 | `packages/control-domain/src/controlAuthority.js` | Hook `onStopRequested()` ở đầu mỗi lần dừng. |
 | `backend/src/runtime.js` | Tạo một client rosbridge khi có `ROSBRIDGE_URL`, nối các phần trên với nhau. |
@@ -556,7 +556,7 @@ Các quyết định dưới đây là có chủ ý. Nếu cần đổi, hãy đ
 - **Dùng chung kiểu vận tốc với `/cmd_vel`.** `joystick` được dựng từ `VelocitySchema` qua một hàm `buildCmdInMessage` duy nhất, bảo đảm hai chiều khớp đơn vị và dấu.
 - **Mode đổi theo thao tác.** Nhả joystick giữ mode với vận tốc 0; tắt switch manual chuyển `AUTO`; kết thúc mapping chuyển `STOP`.
 - **Một kết nối rosbridge dùng chung.** Ít tài nguyên hơn, một biến cấu hình, một chỗ xử lý nối lại. Chọn rosbridge vì `rosbridge_server` có sẵn trên ROS 2 và không cần build module native như `rclnodejs`.
-- **Chỉ giữ gói mới nhất.** Khi mất kết nối, lệnh cũ bị bỏ chứ không xếp hàng; khi nối lại chỉ phát lại gói cuối với joystick 0.
+- **Không xếp hàng lệnh lúc mất kết nối.** Mỗi kết nối mới bắt đầu bằng `STOP`, không phát lại đích hoặc vận tốc cũ.
 - **Hợp đồng mode và trường theo định nghĩa robot:** `MANUAL`, `AUTO`, `STOP`, `SLAM`; `v_m`, `v_rad`, `original_poss`.
 
 ## 12. Quy ước code
@@ -573,7 +573,7 @@ Các quyết định dưới đây là có chủ ý. Nếu cần đổi, hãy đ
 
 Xếp theo mức ảnh hưởng tới việc dùng với robot thật.
 
-1. **Thiếu trạng thái an toàn từ robot.** `rosStatusService` đã cập nhật `rosConnected`, `pose`, `velocity` từ ROS, nhưng `motionInhibited` (khởi động là `true`) và `physicalEstopActive` (khởi động là `null`) chưa có nguồn nào cập nhật. Hệ quả: nhận quyền lái và tạo nhiệm vụ bị từ chối. Cần thống nhất với nhóm robot một topic trạng thái an toàn (ví dụ nút dừng khẩn vật lý), rồi đọc nó trong `rosStatusService`. Lưu ý `ROBOT_ADAPTER` đang khóa cứng là `mock` trong `config.js`, và `telemetry.transportStale` trong `runtime.js` đang đặt cứng là `false`.
+1. **Trạng thái vận hành của robot thật vẫn chưa được HMI xác nhận.** HMI chỉ gửi `/cmd_in`; E-stop vật lý và chấp nhận lệnh thuộc robot. `ROBOT_ADAPTER` còn khóa `mock`, nên tiến độ mission/mapping trên UI là mô phỏng, chưa phải phản hồi điều hướng thật. Cần thống nhất topic phản hồi hoặc ACK với nhóm robot trước khi coi mission trên UI là hoàn thành thực tế.
 2. **Đã xử lý: nhả joystick không còn phát `stop`.** `RequestStopRequestSchema` có trường tùy chọn `keepMode`; `controlAuthority` chuyển request vào `onStopRequested(request)`, và `runtime.js` chỉ gọi `cmdInService.emergencyStop()` khi không có `keepMode`. Nhận quyền lái gọi hook `onControlClaimed(context)` → `cmdInService.selectMode()`.
 3. **`target` đã có (mảng PoseStamped ở mode `AUTO`), nhưng nhiệm vụ trong backend vẫn mô phỏng.** Backend chưa đọc kết quả điều hướng thật từ robot; tiến trình, `pose` khi chạy nhiệm vụ và trạng thái `succeeded` vẫn do `missionService` tự sinh. Vị trí ban đầu (`original_poss`) chỉ giữ trong bộ nhớ backend, khởi động lại thì phải nhập lại.
 4. **Chưa thống nhất định dạng `/cmd_in` với nhóm robot:** kiểu `robot_hmi_msgs/msg/CmdIn`, tên trường, giá trị `mode`, cách robot xử lý `stop` (có khóa lại không, mở khóa bằng gì). Robot phải build cùng bản `robot_hmi_msgs`; lệch định nghĩa `.msg` thì rosbridge và robot không nói chuyện được với nhau.

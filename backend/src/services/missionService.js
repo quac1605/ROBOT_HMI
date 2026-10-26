@@ -124,14 +124,6 @@ export function createMissionService({
                             throw Object.assign(new Error('ROS_UNAVAILABLE'),
                                 { code: 'ROS_UNAVAILABLE', status: 409 });
                         }
-                        if (state.physicalEstopActive !== false) {
-                            throw Object.assign(new Error('ESTOP_ACTIVE_OR_UNKNOWN'),
-                                { code: 'ESTOP_ACTIVE_OR_UNKNOWN', status: 409 });
-                        }
-                        if (state.motionInhibited !== false) {
-                            throw Object.assign(new Error('MOTION_INHIBITED_OR_UNKNOWN'),
-                                { code: 'MOTION_INHIBITED_OR_UNKNOWN', status: 409 });
-                        }
                         if (state.localization?.status !== 'tracking') {
                             throw Object.assign(new Error('ROBOT_NOT_STATIONARY'),
                                 { code: 'ROBOT_NOT_STATIONARY', status: 409 });
@@ -191,8 +183,7 @@ export function createMissionService({
                 assertCurrent?.();
                 const dispatchState = sharedRobotState.getSnapshot();
                 if (dispatchState.mode !== 'idle' || dispatchState.activeMappingSessionId !== null ||
-                    dispatchState.activeMissionId !== null || dispatchState.motionInhibited !== false ||
-                    dispatchState.rosConnected !== true || dispatchState.physicalEstopActive !== false ||
+                    dispatchState.activeMissionId !== null || dispatchState.rosConnected !== true ||
                     dispatchState.localization?.status !== 'tracking' ||
                     dispatchState.activeMap?.id !== dto.mapId || dispatchState.activeMap?.revision !== dto.mapRevision) {
                     throw Object.assign(new Error('MISSION_DISPATCH_SUPERSEDED'), {
@@ -211,7 +202,7 @@ export function createMissionService({
                     error: { code: 'DISPATCH_FAILED', message: 'Mission không được dispatch an toàn' },
                     allowedStatuses: ['accepted'],
                 }).catch(() => {
-                    sharedRobotState.update({ motionInhibited: true,
+                    sharedRobotState.update({ mode: 'fault', motionInhibited: true,
                         motionInhibitReason: 'MISSION_DISPATCH_UNCERTAIN' });
                 });
                 throw error;
