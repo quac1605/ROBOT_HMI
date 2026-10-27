@@ -14,7 +14,8 @@
     "./normalizeOccupancyGrid": "./src/normalizeOccupancyGrid.js",
     "./apiManifest": "./src/apiManifest.js",
     "./transport": "./src/transport.js",
-    "./cmdIn": "./src/cmdIn.js"
+    "./cmdIn": "./src/cmdIn.js",
+    "./gesture": "./src/gesture.js"
   },
   "dependencies": {
     "zod": "4.5.4"

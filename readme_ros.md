@@ -13,6 +13,57 @@ File cấu hình liên quan:
 
 ---
 
+## 0. Nhật ký thay đổi (nhánh `codex/combine-total`)
+
+Các mục 1–13 bên dưới luôn mô tả trạng thái **hiện tại**. Mục này ghi lại từng đợt commit đã đổi gì trong hợp đồng ROS, mới nhất ở trên, để người đọc bản cũ biết phải sửa gì phía robot.
+
+### Đợt 4 (2026-10-23 → 26): `/cmd_vel` thay `/cmd_out`, đổi cấu trúc `CmdIn` (`0eb35e2`…`2cf5753`)
+
+| Đổi gì | Trước | Sau | Xem mục |
+| --- | --- | --- | --- |
+| Topic vận tốc đầu vào | `/cmd_out` | `/cmd_vel` (`geometry_msgs/msg/Twist`, lệnh vận tốc của node điều khiển, không phải vận tốc đo) | 1.1, 3.3 |
+| Giá trị `mode` | `slam`, `manual`, `auto`, `stop` | `SLAM`, `MANUAL`, `AUTO`, `STOP` | 4.1, 4.2 |
+| `joystick` | `linear`, `angular` | `v_m`, `v_rad` | 4.1 |
+| Vị trí ban đầu | `has_original_position` + `OriginalPosition` (`x`, `y`, `theta`) | `original_poss: geometry_msgs/PoseStamped`; `header.stamp = 0` nghĩa là chưa chọn. Xoá `OriginalPosition.msg` | 4.1 |
+| Khi nối rosbridge | phát lại gói cuối với joystick 0 | phát `STOP` với target rỗng; không phát lại đích cũ | 4.2 |
+| Tắt switch manual / trả lease | giữ mode | chuyển `AUTO` | 4.2 |
+
+Phía robot: build lại `robot_hmi_msgs`, đổi tên trường và so sánh mode chữ hoa, subscribe theo `original_poss`.
+
+### Đợt 3 (2026-10-23): TF và vị trí robot trên `/map` (`e0f4bdf`, merge `b816104`)
+
+| Đổi gì | Trước | Sau | Xem mục |
+| --- | --- | --- | --- |
+| Topic đầu vào | `/odom`, `/cmd_out` | Thêm `/tf`, `/tf_static` (`tf2_msgs/msg/TFMessage`) trên cùng kết nối rosbridge | 1.1, 3.2 |
+| `robot.state` | `pose`, `velocity`, ... | Thêm `mapPose: { frameId, x, y, yaw } \| null`, tính từ `pose` + TF `map ← odom` | 1.3, 4.4 |
+| NavigationPage | Chỉ hiện X/Y/yaw dạng số | Vẽ marker và mũi tên robot lên bản đồ ROS khi `mapPose` hợp lệ | 2.2, 7 |
+
+Phía robot: phải publish transform `map → odom` (thường do node định vị/SLAM). Thiếu TF thì HMI vẫn chạy, chỉ không vẽ robot lên bản đồ. Không có thay đổi nào ở `/cmd_in`.
+
+### Đợt 2 (2026-10-22): `/cmd_in` thành message riêng `robot_hmi_msgs/msg/CmdIn` (`389d9dc`)
+
+| Đổi gì | Trước | Sau | Xem mục |
+| --- | --- | --- | --- |
+| Kiểu `/cmd_in` | `std_msgs/msg/String`, `data` là JSON | `robot_hmi_msgs/msg/CmdIn` (gói `ros2_ws/src/robot_hmi_msgs`) | 4.1 |
+| Trường vận tốc | `velocity` | `joystick` (`Joystick.msg`) | 4.1, 4.3 |
+| Giá trị `mode` | `emergency`, `auto`, `manual` | `slam`, `manual`, `auto`, `stop` | 4.2 |
+| `target` | luôn `null` | `geometry_msgs/PoseStamped[]`, chỉ có ở `auto` | 4.1 |
+| Vị trí ban đầu | không có | `has_original_position` + `original_position` (`x`, `y`, `theta`) | 4.1 |
+| Nhả joystick | phát `emergency` | `POST /api/control/stop` với `keepMode: true`, giữ nguyên mode | 4.2 |
+
+Phía robot: copy gói `robot_hmi_msgs` sang workspace của robot, `colcon build`, đổi node nhận `/cmd_in` sang kiểu `CmdIn` (ví dụ ở mục 8). rosbridge phải chạy trong terminal đã source `ros2_ws/install/setup.bash` (mục 6.1, 7.1).
+
+### Đợt 1 (2026-10-21): đổi chéo tên `/cmd_in` và `/cmd_out` (`b0e2703`)
+
+| Đổi gì | Trước | Sau |
+| --- | --- | --- |
+| Lệnh HMI → robot | `/cmd_out` | `/cmd_in` |
+| Vận tốc robot → HMI | `/cmd_in` | `/cmd_out` (`geometry_msgs/msg/Twist`) |
+
+Tên đặt theo góc nhìn của robot: `in` là robot nhận, `out` là robot gửi. Phía robot: đổi tên topic publish/subscribe tương ứng.
+
+---
+
 ## 1. Đầu vào và đầu ra
 
 ### 1.1 Đầu vào (robot → HMI)
@@ -25,6 +76,7 @@ File cấu hình liên quan:
 | `/cmd_vel` | `geometry_msgs/msg/Twist` | backend `rosStatusService` | Lệnh vận tốc tịnh tiến và vận tốc góc từ ROS |
 | `/image_front` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera trước |
 | `/image_rear` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera sau |
+| `/gesture` | `std_msgs/msg/Int32` | backend `rosStatusService` qua rosbridge | Cử chỉ đã lọc của `gesture_node` (team gesture), chỉ từ cam trước |
 
 ### 1.2 Đầu ra (HMI → robot)
 
@@ -38,7 +90,7 @@ HMI không publish topic nào khác. Gateway camera chỉ đọc ảnh, không p
 
 | Kênh | Nội dung | Lấy từ |
 | --- | --- | --- |
-| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity` | `/odom`, `/tf`, `/tf_static`, `/cmd_vel` |
+| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity`, `gesture` | `/odom`, `/tf`, `/tf_static`, `/cmd_vel`, `/gesture` |
 | HTTP `/api/ros-map` và ảnh PNG | Metadata, kích thước, độ phân giải, gốc tọa độ và ảnh lưới | `/map` |
 | WebRTC (qua MediaMTX) | Video camera trước/sau | `/image_front`, `/image_rear` |
 
@@ -164,6 +216,23 @@ Các trường `linear.y`, `linear.z`, `angular.x`, `angular.y` được bỏ qu
 | QoS khi subscribe | `BEST_EFFORT`, `VOLATILE`, `depth=1` |
 
 Ảnh sai bất kỳ thuộc tính nào bị loại (fail closed). Gateway xuất 15 khung hình mỗi giây; khi nguồn nhanh hơn, chỉ ảnh mới nhất được giữ.
+
+### 3.6 `/gesture`: `std_msgs/msg/Int32`
+
+Do `gesture_node` của team gesture publish (hợp đồng gốc: `INTERFACE.md`). Node chỉ đọc `/image_front` và publish mỗi frame xử lý (~10 FPS), kể cả khi không có cử chỉ.
+
+| `data` | Tên | `robot.state.gesture` | Ô "Trạng thái" trên UI |
+| --- | --- | --- | --- |
+| 0 | `MoveForward` | `{ status: 'detected', code: 0, name: 'MoveForward' }` | Đi tới |
+| 1 | `Halt` | `detected` | Dừng |
+| 2 | `MoveInReverse` | `detected` | Đi lùi |
+| 3 | `Left` | `detected` | Sang trái |
+| 4 | `Right` | `detected` | Sang phải |
+| 5 | `None` | `{ status: 'none', code: 5, name: 'None' }` | Chưa nhận diện |
+| khác | | `{ status: 'unknown', code, name: null }` | Không xác định |
+| quá `timeout_ms` (1000) không có gói, hoặc mất rosbridge | | `{ status: 'lost', code: null, name: null }` | Mất tín hiệu |
+
+`data` không phải số nguyên bị bỏ qua. Bảng mã nằm ở `packages/contracts/src/gesture.js`; team gesture thêm cử chỉ thì thêm cuối bảng ở cả hai phía. HMI chỉ hiển thị, không đổi cử chỉ thành lệnh `/cmd_in`. Không khoá người chủ nên HMI không subscribe `/people/*`; `/gesture/raw` (có skeleton) không đi qua rosbridge.
 
 ---
 
@@ -368,11 +437,11 @@ sudo apt install ros-jazzy-rosbridge-suite
 
 # Một lần (và mỗi khi sửa file .msg): build kiểu message /cmd_in
 source /opt/ros/jazzy/setup.bash
-cd /home/vistar/projects/ROBOT_HMI/ros2_ws && colcon build --packages-select robot_hmi_msgs
+cd <thư mục repo>/ros2_ws && colcon build --packages-select robot_hmi_msgs
 
 # Mỗi lần chạy: source cả workspace rồi mới mở rosbridge
 source /opt/ros/jazzy/setup.bash
-source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash
+source <thư mục repo>/ros2_ws/install/setup.bash
 ros2 launch rosbridge_server rosbridge_websocket_launch.xml address:=127.0.0.1
 ```
 
@@ -431,7 +500,7 @@ Script gọi thẳng `cmdInService` và giả lập trạng thái an toàn nên 
 
 | Hiện tượng | Nguyên nhân | Cách sửa |
 | --- | --- | --- |
-| `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` báo `The passed message type is invalid` | Terminal chưa source workspace (chỉ source `/opt/ros/jazzy`) | `source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash` sau khi source ROS |
+| `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` báo `The passed message type is invalid` | Terminal chưa source workspace (chỉ source `/opt/ros/jazzy`) | `source <thư mục repo>/ros2_ws/install/setup.bash` sau khi source ROS |
 | Echo chạy nhưng không nhận gói nào, `ros2 topic info /cmd_in` báo `Publisher count: 0` | rosbridge chạy trong terminal chưa source workspace nên từ chối advertise kiểu `CmdIn` | Tắt rosbridge, source cả `/opt/ros/jazzy/setup.bash` và `ros2_ws/install/setup.bash`, chạy lại rosbridge |
 | Vẫn không có gói dù rosbridge đã đúng | Chưa có thao tác nào: backend chỉ phát khi có lệnh (bấm dừng, nhận quyền lái, bắt đầu nhiệm vụ…) | Chỉ trong ROS domain thử nghiệm cô lập, chạy `HMI_CMDIN_DEMO_ACK=isolated-test-robot node scripts/cmdin-demo.mjs`; hoặc thao tác trên giao diện / gọi `POST /api/control/stop` |
 | `Unable to start server: [Errno 98] Address already in use` khi mở rosbridge | Còn một rosbridge khác giữ cổng 9090 | `ss -ltnp \| grep 9090` để tìm PID, tắt tiến trình đó rồi chạy lại |
@@ -539,7 +608,7 @@ Adapter gọi `onMotionCommand({ origin, velocity })` với `origin` là:
 - `mission`: từ `beginMission` và `writeMissionVelocity`.
 - `stop`: từ `ensureStopped`.
 
-`cmdInService` nhận `setMode()`, `setTarget()`, `setOriginalPose()`, `onMotionCommand()` và `onRobotState()`. Service nhận danh sách `publishers`, mỗi phần tử có `publish(message)` và tùy chọn `dispose()`.
+`cmdInService` nhận `setMode()`, `setTarget()`, `setOriginalPose()`, `onMotionCommand()` và `onRobotState()`, đều nối trong `runtime.js`. Service nhận danh sách `publishers`, mỗi phần tử có `publish(message)` và tùy chọn `dispose()`. Muốn gửi gói qua đường khác (MQTT, UDP, serial…) thì viết publisher mới và thêm vào danh sách trong `runtime.js`; không cần sửa service.
 
 ## 11. Quyết định thiết kế và lý do
 

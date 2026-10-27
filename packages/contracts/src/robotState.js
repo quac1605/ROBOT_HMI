@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GestureStateSchema } from './gesture.js';
 
 const finite = z.number().finite();
 const PoseSchema = z.object({
@@ -31,4 +32,6 @@ export const RobotStateSchema = z.object({
   }).strict().nullable(),
   activeMappingSessionId: z.string().min(1).nullable(),
   activeMissionId: z.string().min(1).max(128).nullable(),
+  // Cử chỉ đã lọc từ /gesture (chỉ cam trước). Null khi backend không bật nguồn gesture.
+  gesture: GestureStateSchema.nullable().default(null),
 }).strict();

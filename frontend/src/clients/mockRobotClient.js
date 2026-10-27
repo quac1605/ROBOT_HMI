@@ -55,7 +55,10 @@ function initialState() {
     motionInhibited: false, motionInhibitReason: null,
     pose: { frameId: 'map', x: 4.12, y: 1.8, yaw: 0.415388 },
     poseSourceUpdateAgeMs: 0, velocity: { linearX: 0, angularZ: 0 },
-    batteryPercent: 78, physicalEstopActive: false, receivedAt: new Date().toISOString(),
+    batteryPercent: 78, physicalEstopActive: false,
+    // Mock không có gesture_node: luôn báo chưa nhận diện.
+    gesture: { status: 'none', code: 5, name: 'None' },
+    receivedAt: new Date().toISOString(),
   };
 }
 function loadUser() {

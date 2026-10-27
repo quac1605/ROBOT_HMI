@@ -114,9 +114,16 @@ export default function NavigationCameraPanel({
               <Typography variant="caption" align="center" sx={{ fontWeight: 700, lineHeight: 1.3 }}>
                 Trạng thái:
               </Typography>
-              <Typography variant="body2" align="center" sx={{ lineHeight: 1.35, overflowWrap: 'anywhere' }}>
+              <Typography variant="body2" align="center" data-testid="camera-gesture-label"
+                sx={{ lineHeight: 1.35, overflowWrap: 'anywhere' }}>
                 {gestureStatus}
               </Typography>
+              {/* gesture_node chỉ nhận diện qua cam trước. */}
+              {selection.cameraId !== 'front' && (
+                <Typography variant="caption" align="center" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+                  (cam trước)
+                </Typography>
+              )}
             </Stack>
           </Box>
         )}

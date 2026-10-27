@@ -1,7 +1,7 @@
 /**
  * backend/test/rosStatus.test.mjs
  *
- * KIỂM THỬ TRẠNG THÁI ROBOT TỪ ROS 2 (/odom -> pose, /cmd_vel -> velocity).
+ * KIỂM THỬ TRẠNG THÁI ROBOT TỪ ROS 2 (/odom -> pose, /cmd_vel -> velocity, /gesture -> gesture).
  * Dùng rosbridge server giả (WebSocket, giao thức rosbridge v2) nên không cần cài ROS hay Postgres.
  */
 import test from 'node:test';
@@ -16,7 +16,7 @@ import { createBackendRobotState, createRobotRuntime } from '../src/runtime.js';
 import { createRobotStateService } from '../src/services/robotStateService.js';
 import { createRosStatusService } from '../src/services/rosStatusService.js';
 import { createRosbridgeClient } from '../src/ros/rosbridgeClient.js';
-import { odometryToPose, twistToVelocity } from '../src/ros/rosStatusMessages.js';
+import { int32ToGesture, odometryToPose, twistToVelocity } from '../src/ros/rosStatusMessages.js';
 import { loadRosStatusSpec, parseRosStatusSpec } from '../src/ros/rosStatusSpec.js';
 import { createFakeRegistry, odometry, twist, waitFor } from './helpers/rosStatusFixtures.mjs';
 
@@ -100,6 +100,23 @@ test('ros_status.yaml: spec thật hợp lệ, đúng /odom và /cmd_vel', () =>
     assert.equal(spec.status.velocity.topic, '/cmd_vel');
     assert.equal(spec.status.velocity.type, 'geometry_msgs/msg/Twist');
     assert.equal(spec.publish_rate_hz, 10);
+    assert.equal(spec.status.gesture.topic, '/gesture');
+    assert.equal(spec.status.gesture.type, 'std_msgs/msg/Int32');
+    assert.equal(spec.status.gesture.timeout_ms, 1000);
+});
+
+test('int32ToGesture: bảng mã INTERFACE.md, mã 5 = None, mã lạ = unknown, data hỏng bị bỏ', () => {
+    assert.deepEqual(int32ToGesture({ data: 0 }), { status: 'detected', code: 0, name: 'MoveForward' });
+    assert.deepEqual(int32ToGesture({ data: 1 }), { status: 'detected', code: 1, name: 'Halt' });
+    assert.deepEqual(int32ToGesture({ data: 2 }), { status: 'detected', code: 2, name: 'MoveInReverse' });
+    assert.deepEqual(int32ToGesture({ data: 3 }), { status: 'detected', code: 3, name: 'Left' });
+    assert.deepEqual(int32ToGesture({ data: 4 }), { status: 'detected', code: 4, name: 'Right' });
+    assert.deepEqual(int32ToGesture({ data: 5 }), { status: 'none', code: 5, name: 'None' });
+    assert.deepEqual(int32ToGesture({ data: 6 }), { status: 'unknown', code: 6, name: null });
+    assert.deepEqual(int32ToGesture({ data: -1 }), { status: 'unknown', code: -1, name: null });
+    assert.equal(int32ToGesture({ data: 1.5 }), null);
+    assert.equal(int32ToGesture({ data: '1' }), null);
+    assert.equal(int32ToGesture(undefined), null);
 });
 
 test('ros_status.yaml: spec sai cấu trúc bị từ chối ngay', () => {
@@ -231,6 +248,72 @@ test('Luồng: /cmd_vel im lặng -> vận tốc 0; /odom im lặng -> rosConnec
     assert.ok(lost.poseSourceUpdateAgeMs > FAST_SPEC.status.pose.timeout_ms);
 });
 
+test('Luồng: /gesture -> robot.state.gesture; im lặng quá timeout hoặc rớt rosbridge -> lost', async t => {
+    const spec = parseRosStatusSpec({
+        ...FAST_SPEC,
+        status: {
+            ...FAST_SPEC.status,
+            gesture: { topic: '/gesture', type: 'std_msgs/msg/Int32', throttle_ms: 0, timeout_ms: 300 },
+        },
+    });
+    const bridge = await startFakeRosbridge();
+    const sharedRobotState = createBackendRobotState();
+    const service = createRosStatusService({
+        sharedRobotState,
+        spec,
+        client: createRosbridgeClient({ url: bridge.url, reconnectMs: 100 }),
+        mapFrameId: () => 'map',
+    });
+    let bridgeOpen = true;
+    t.after(async () => { service.dispose(); if (bridgeOpen) await bridge.close(); });
+    assert.equal(sharedRobotState.getSnapshot().gesture, null, 'chưa start thì chưa có nguồn gesture');
+    service.start();
+
+    await waitFor(() => bridge.subscribeOps.length === 5, { label: 'subscribe ops' });
+    const op = bridge.subscribeOps.find(o => o.topic === '/gesture');
+    assert.equal(op.type, 'std_msgs/msg/Int32');
+
+    // Chưa có message nào: lost
+    assert.deepEqual(sharedRobotState.getSnapshot().gesture, { status: 'lost', code: null, name: null });
+
+    bridge.publish('/gesture', { data: 1 });
+    await waitFor(() => sharedRobotState.getSnapshot().gesture.name === 'Halt', { label: 'nhận Halt' });
+    assert.doesNotThrow(() => RobotStateSchema.parse(sharedRobotState.getSnapshot()));
+
+    // Data hỏng bị bỏ qua, giữ cử chỉ tốt cuối cùng
+    bridge.publish('/gesture', { data: 'x' });
+    await waitFor(() => service.getStatus().droppedMessages === 1, { label: 'đếm message hỏng' });
+    bridge.publish('/gesture', { data: 5 });
+    await waitFor(() => sharedRobotState.getSnapshot().gesture.status === 'none', { label: 'nhận None' });
+
+    // Node im lặng quá timeout_ms -> lost
+    await waitFor(() => sharedRobotState.getSnapshot().gesture.status === 'lost', { label: 'gesture quá hạn' });
+
+    // Rớt rosbridge -> lost ngay cả khi message cuối còn mới
+    bridge.publish('/gesture', { data: 0 });
+    await waitFor(() => sharedRobotState.getSnapshot().gesture.status === 'detected', { label: 'nhận MoveForward' });
+    bridgeOpen = false;
+    await bridge.close();
+    await waitFor(() => sharedRobotState.getSnapshot().gesture.status === 'lost', { label: 'lost khi rớt rosbridge' });
+});
+
+test('Luồng: spec không có gesture thì không subscribe /gesture và robot.state.gesture giữ null', async t => {
+    const bridge = await startFakeRosbridge();
+    const sharedRobotState = createBackendRobotState();
+    const service = createRosStatusService({
+        sharedRobotState,
+        spec: FAST_SPEC,
+        client: createRosbridgeClient({ url: bridge.url, reconnectMs: 100 }),
+        mapFrameId: () => 'map',
+    });
+    t.after(async () => { service.dispose(); await bridge.close(); });
+    service.start();
+    await waitFor(() => bridge.subscribeOps.length === 4, { label: 'subscribe ops' });
+    assert.ok(!bridge.subscribeOps.some(o => o.topic === '/gesture'));
+    service.publish();
+    assert.equal(sharedRobotState.getSnapshot().gesture, null);
+});
+
 test('Luồng: rosbridge rớt -> rosConnected=false; bật lại -> tự kết nối và subscribe lại', async t => {
     let bridge = await startFakeRosbridge();
     const port = bridge.port;
@@ -287,7 +370,9 @@ test('Runtime: có ROSBRIDGE_URL thì createRobotRuntime đẩy /odom, /cmd_vel 
     t.after(async () => { runtime.dispose(); await bridge.close(); });
     assert.ok(runtime.rosStatusService, 'runtime phải bật rosStatusService khi có ROSBRIDGE_URL');
 
-    await waitFor(() => bridge.subscribeOps.length === 4, { label: 'subscribe ops' });
+    // Spec thật: /odom, /cmd_vel, /gesture, /tf, /tf_static
+    await waitFor(() => bridge.subscribeOps.length === 5, { label: 'subscribe ops' });
+    assert.ok(bridge.subscribeOps.some(op => op.topic === '/gesture' && op.type === 'std_msgs/msg/Int32'));
     bridge.publish('/odom', odometry({ x: -0.75, y: 0.5, yaw: -Math.PI / 2 }));
     bridge.publish('/cmd_vel', twist(0.2, 0.3));
     const payload = await waitFor(() => {

@@ -5,6 +5,7 @@
  * Message sai/thiếu trường trả về null để caller bỏ qua, không làm hỏng snapshot.
  */
 import { VelocitySchema } from '@robot-hmi/contracts/control';
+import { gestureFromCode } from '@robot-hmi/contracts/gesture';
 
 const finite = Number.isFinite;
 
@@ -36,4 +37,9 @@ export function odometryToPose(msg, defaultFrameId = 'odom') {
 export function twistToVelocity(msg) {
     const result = VelocitySchema.safeParse({ linearX: msg?.linear?.x, angularZ: msg?.angular?.z });
     return result.success ? result.data : null;
+}
+
+/** std_msgs/msg/Int32 trên /gesture -> GestureState { status, code, name }; data không phải số nguyên trả về null. */
+export function int32ToGesture(msg) {
+    return gestureFromCode(msg?.data);
 }

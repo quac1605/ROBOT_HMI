@@ -1,12 +1,14 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import NavigationCameraPanel from './NavigationCameraPanel.jsx';
 import { useControlStore } from '../../state/controlStore.js';
+import { useGestureStatus } from '../../hooks/useGestureStatus.js';
 
 // Camera đang hiển thị cũng là nguồn health của manual guard. Chỉ subscribe
 // selection ở wrapper; mỗi frame không làm render lại toàn bộ NavigationPage.
 export default function NavigationDriveCamera() {
   const cameraId = useControlStore(state => state.selectedCameraId);
   const generation = useControlStore(state => state.selectedGeneration);
+  const { label: gestureStatus } = useGestureStatus();
   const alive = useRef(false);
   const [mounted, setMounted] = useState(false);
 
@@ -39,5 +41,5 @@ export default function NavigationDriveCamera() {
     cameraId, generation, onSelect, onFrame, onFailure,
   }), [cameraId, generation, onSelect, onFrame, onFailure]);
 
-  return mounted ? <NavigationCameraPanel controlCamera={controlCamera} /> : null;
+  return mounted ? <NavigationCameraPanel controlCamera={controlCamera} gestureStatus={gestureStatus} /> : null;
 }

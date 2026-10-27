@@ -43,6 +43,7 @@ function createInitialRobotState() {
         velocity: { linearX: 0, angularZ: 0 },
         batteryPercent: null,
         physicalEstopActive: null,
+        gesture: null,
         receivedAt: new Date().toISOString(),
     };
 }
@@ -238,7 +239,7 @@ export function createRobotRuntime({
             },
             ownsClient: false,
         });
-        // Đăng ký /cmd_in, /cmd_vel, /odom và TF trước khi mở kết nối.
+        // Đăng ký /cmd_in, /cmd_vel, /odom, /gesture và TF trước khi mở kết nối.
         rosbridge.start();
         rosStatusService.start();
     }

@@ -1,7 +1,7 @@
 # backend/config/ros_status.yaml
 #
 # HỢP ĐỒNG TRẠNG THÁI ROBOT: ROS 2 -> BACKEND HMI -> FRONTEND (ô "Trạng thái robot" ở /navigation).
-# HMI SUBSCRIBE /odom, /cmd_vel và TF (/tf, /tf_static) trên cùng kết nối rosbridge.
+# HMI SUBSCRIBE /odom, /cmd_vel, /gesture và TF (/tf, /tf_static) trên cùng kết nối rosbridge.
 # HMI PUBLISH /cmd_in (robot_hmi_msgs/msg/CmdIn, xem readme_ros.md).
 # Vận tốc hiển thị lấy từ lệnh Twist trên /cmd_vel; joystick điều khiển được gửi trong /cmd_in.
 # Các bên phía robot publish đúng topic/kiểu message này; kiểm tra bằng:
@@ -44,6 +44,17 @@ status:
       linear_x: linear.x                  # m/s
       angular_z: angular.z                # rad/s
 
+  # Status 3: cử chỉ đã lọc từ gesture_node (team gesture, xem INTERFACE.md). Chỉ nhận diện qua cam trước.
+  # Node publish mỗi frame xử lý (~10 FPS), kể cả khi không có cử chỉ (mã 5), nên im lặng = node/camera dừng.
+  # Kiểm tra: ros2 topic echo /gesture    ros2 topic hz /gesture
+  gesture:
+    topic: /gesture
+    type: std_msgs/msg/Int32
+    throttle_ms: 0
+    timeout_ms: 1000          # = lost_sec của gesture_node (~10 frame); quá hạn -> UI hiện "Mất tín hiệu"
+    fields:
+      code: data                          # 0 MoveForward, 1 Halt, 2 MoveInReverse, 3 Left, 4 Right, 5 None
+
 # Dữ liệu backend đẩy lên frontend (WebSocket, frame type 'robot.state', payload JSON theo RobotStateSchema):
 #   pose:                  { frameId: string, x: m, y: m, yaw: rad } | null
 #   mapPose:               { frameId: string, x: m, y: m, yaw: rad } | null
@@ -51,3 +62,4 @@ status:
 #   poseSourceUpdateAgeMs: ms kể từ msg /odom cuối | null
 #   velocity:              { linearX: m/s, angularZ: rad/s }
 #   rosConnected:          true khi rosbridge đang mở VÀ /odom còn trong timeout_ms
+#   gesture:               { status: detected|none|unknown|lost, code: int|null, name: string|null }

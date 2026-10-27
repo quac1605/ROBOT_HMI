@@ -32,6 +32,10 @@ const RosStatusSpecSchema = z.object({
         velocity: TopicSpec.extend({
             type: z.literal('geometry_msgs/msg/Twist'),
         }),
+        // Tùy chọn: thiếu mục này thì không subscribe, robot.state.gesture giữ null.
+        gesture: TopicSpec.extend({
+            type: z.literal('std_msgs/msg/Int32'),
+        }).optional(),
     }),
 });
 

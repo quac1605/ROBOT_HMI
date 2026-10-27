@@ -3,15 +3,7 @@ import { Alert, Box, Chip, Paper, Stack, Typography } from '@mui/material';
 import PageFrame from '../components/layout/PageFrame.jsx';
 import CameraPanel from '../components/CameraPanel.jsx';
 import { useRobotClient } from '../hooks/useRobotClient.js';
-
-// Nhãn hiển thị cho từng lệnh cử chỉ; khóa là giá trị backend/model sẽ trả về
-const GESTURE_LABELS = {
-  turn_right: 'Rẽ phải',
-  turn_left: 'Rẽ trái',
-  forward: 'Đi thẳng',
-  stop: 'Dừng',
-  follow: 'Bám theo',
-};
+import { useGestureStatus } from '../hooks/useGestureStatus.js';
 
 const CAMERA_CHIP = {
   waiting: { label: 'Chờ frame', color: 'warning' },
@@ -23,8 +15,8 @@ export default function GestureDetectionPage() {
   const client = useRobotClient();
   const [cameraStatus, setCameraStatus] = useState('waiting'); // waiting | live | error
   const [cameraError, setCameraError] = useState('');
-  // TODO: nối kết quả nhận diện từ backend vào đây (khóa trong GESTURE_LABELS, hoặc null khi chưa có)
-  const [gesture] = useState(null);
+  // Kết quả /gesture từ backend qua robot.state (gesture_node chỉ đọc cam trước).
+  const { label: gestureLabel, detected } = useGestureStatus();
 
   const onFrame = useCallback(() => setCameraStatus('live'), []);
   const onFailure = useCallback(({ message }) => {
@@ -32,14 +24,13 @@ export default function GestureDetectionPage() {
     setCameraError(message);
   }, []);
 
-  const detected = gesture !== null && gesture in GESTURE_LABELS;
   const chip = CAMERA_CHIP[cameraStatus];
 
   return (
     <PageFrame title="Phát hiện Người & Cử chỉ">
       <Box sx={{ maxWidth: 960, mx: 'auto' }}>
         <Alert severity="info" sx={{ mb: 2 }} data-testid="gesture-demo-notice">
-          Đây là giao diện xem camera. Chưa kết nối bộ nhận diện cử chỉ và trang này không gửi lệnh điều khiển robot.
+          Trang hiển thị cử chỉ mà bộ nhận diện thấy qua camera trước. Trang này không gửi lệnh điều khiển robot.
         </Alert>
         <Paper
           variant="outlined"
@@ -86,7 +77,7 @@ export default function GestureDetectionPage() {
               color={detected ? 'primary' : 'text.secondary'}
               sx={{ fontWeight: 600 }}
             >
-              {detected ? GESTURE_LABELS[gesture] : 'Chưa nhận diện'}
+              {gestureLabel}
             </Typography>
           </Stack>
         </Paper>

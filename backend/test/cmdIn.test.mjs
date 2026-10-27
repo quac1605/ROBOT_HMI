@@ -232,7 +232,7 @@ test('rosbridge publisher starts each connection with STOP and never replays the
     client.dispose();
 });
 
-test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom and TF', async t => {
+test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom, /gesture and TF', async t => {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => wss.once('listening', resolve));
     const connections = [];
@@ -248,14 +248,14 @@ test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom and TF'
         connectionRegistry: createFakeRegistry(), mapPersistence: { getReadyMap: async () => null }, assetStore: {},
     });
     t.after(async () => { runtime.dispose(); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); });
-    await waitFor(() => connections[0]?.length >= 6, { label: 'rosbridge subscriptions and STOP' });
-    assert.deepEqual(connections[0].slice(0, 5).map(op => [op.op, op.topic]).sort(), [
-        ['advertise', '/cmd_in'], ['subscribe', '/cmd_vel'], ['subscribe', '/odom'],
+    await waitFor(() => connections[0]?.length >= 7, { label: 'rosbridge subscriptions and STOP' });
+    assert.deepEqual(connections[0].slice(0, 6).map(op => [op.op, op.topic]).sort(), [
+        ['advertise', '/cmd_in'], ['subscribe', '/cmd_vel'], ['subscribe', '/gesture'], ['subscribe', '/odom'],
         ['subscribe', '/tf'], ['subscribe', '/tf_static'],
     ]);
     assert.throws(() => runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]),
         error => error.code === 'ROS_UNAVAILABLE');
-    assert.deepEqual(connections[0][5].msg, packet('STOP'));
+    assert.deepEqual(connections[0][6].msg, packet('STOP'));
     runtime.sharedRobotState.update({ rosConnected: true });
     runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]);
     const published = await waitFor(() => connections[0].find(op => op.op === 'publish' && op.msg.mode === 'AUTO'),
