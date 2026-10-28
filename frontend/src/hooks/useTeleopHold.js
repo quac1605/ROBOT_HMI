@@ -6,12 +6,12 @@ import { useControlStore } from '../state/controlStore.js';
 // getLatest, sendVelocity, requestStop, onError phải là STABLE references.
 // Dùng module-level functions hoặc useCallback với deps ổn định.
 // Nếu truyền arrow mới mỗi render → cleanup/recreate liên tục → bug.
-export function useTeleopHold({ getLatest, sendVelocity, requestStop, onError }) {
+export function useTeleopHold({ getLatest, sendVelocity, requestStop, onError, releaseKeepsLease = false }) {
     const controllerRef = useRef(null);
 
     useEffect(() => {
         const hold = createTeleopHoldController({
-            getLatest, sendVelocity, requestStop, onError,
+            getLatest, sendVelocity, requestStop, onError, releaseKeepsLease,
         });
         controllerRef.current = hold;
         // Stop action đánh dấu stopUnconfirmed đồng bộ. Fence publisher ngay
@@ -35,7 +35,7 @@ export function useTeleopHold({ getLatest, sendVelocity, requestStop, onError })
             hold.dispose(); // Gọi stop('UNMOUNT') bên trong
             if (controllerRef.current === hold) controllerRef.current = null;
         };
-    }, [getLatest, sendVelocity, requestStop, onError]);
+    }, [getLatest, sendVelocity, requestStop, onError, releaseKeepsLease]);
 
     const start = useCallback(
         (owner, vector) => controllerRef.current?.start(owner, vector) ?? false,

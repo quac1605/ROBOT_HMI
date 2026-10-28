@@ -9,6 +9,18 @@ async function confirmedAndQuiet(page) {
   expect(await page.evaluate(() => window.testCalls.velocity.length)).toBe(count);
 }
 
+async function manualIdleAfterRelease(page, stopCount) {
+  await expect(page.getByTestId('manual-mode-toggle')).toBeChecked();
+  await expectJoystickEnabled(page, true);
+  await expect.poll(() => page.evaluate(() => window.testClient._motionSource.latest()?.velocity))
+    .toEqual({ linearX: 0, angularZ: 0 });
+  const count = await page.evaluate(() => window.testCalls.velocity.length);
+  await expect.poll(() => page.evaluate(() => window.testCalls.velocity.length)).toBeGreaterThan(count);
+  const subsequent = await page.evaluate(start => window.testCalls.velocity.slice(start), count);
+  expect(subsequent.every(v => v.linearX === 0 && v.angularZ === 0)).toBe(true);
+  expect(await page.evaluate(() => window.testCalls.stop.length)).toBe(stopCount);
+}
+
 async function spa(page, route) {
   await page.evaluate(path => {
     history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate'));
@@ -86,7 +98,7 @@ test('C8-01: login -> front clip decode -> switch rear decode; cameraId/nhãn đ
   await expect(page.getByTestId('navigation-camera-health')).toContainText('Đang phát');
 });
 
-test('C8-02: giữ và thả ngoài nút không có nonzero command trở lại', async ({ page }) => {
+test('C8-02: thả ngoài joystick gửi zero, giữ manual và có thể lái tiếp', async ({ page }) => {
   await openNavigation(page);
   const acquireBtn = page.getByTestId('manual-mode-toggle');
   await expect(acquireBtn).toBeEnabled();
@@ -94,17 +106,19 @@ test('C8-02: giữ và thả ngoài nút không có nonzero command trở lại'
 
   await holdJoystick(page, 'forward');
   await page.waitForFunction(() => window.testCalls.velocity.some(v => v.linearX > 0));
+  const stops = await page.evaluate(() => window.testCalls.stop.length);
 
   // Di chuyển ra ngoài nút rồi thả
   await page.mouse.move(10, 10);
   await page.mouse.up();
-  await page.waitForTimeout(100);
+  await manualIdleAfterRelease(page, stops);
 
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
-  const callCount = await page.evaluate(() => window.testCalls.velocity.length);
-  await page.waitForTimeout(300);
-  const afterCallCount = await page.evaluate(() => window.testCalls.velocity.length);
-  expect(afterCallCount).toBe(callCount);
+  const count = await page.evaluate(() => window.testCalls.velocity.length);
+  await holdJoystick(page, 'forward');
+  await expect.poll(() => page.evaluate(start =>
+    window.testCalls.velocity.slice(start).some(v => v.linearX > 0), count)).toBe(true);
+  await page.mouse.up();
+  await manualIdleAfterRelease(page, stops);
 });
 
 test('C8-03: lùi/quay trái/quay phải đúng dấu/đơn vị; chọn camera sau không đảo vector', async ({ page }) => {
@@ -114,35 +128,34 @@ test('C8-03: lùi/quay trái/quay phải đúng dấu/đơn vị; chọn camera 
   await page.getByTestId('manual-mode-toggle').click();
   await page.evaluate(() => { window.testCalls.velocity = []; });
   await holdJoystick(page, 'backward');
-  await page.waitForFunction(() => window.testCalls.velocity.length > 0);
+  await page.waitForFunction(() => window.testCalls.velocity.some(v => v.linearX < 0));
+  const bwdCmd = await page.evaluate(() => window.testCalls.velocity.find(v => v.linearX < 0));
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
-  const bwdCmd = await page.evaluate(() => window.testCalls.velocity[window.testCalls.velocity.length - 1]);
+  await manualIdleAfterRelease(page, 0);
   expect(bwdCmd).toMatchObject({ linearX: -0.3, angularZ: 0 });
 
   // 2. Quay trái: angularZ > 0, linearX === 0
-  await page.getByTestId('manual-mode-toggle').click();
   await page.evaluate(() => { window.testCalls.velocity = []; });
   await holdJoystick(page, 'left');
-  await page.waitForFunction(() => window.testCalls.velocity.length > 0);
+  await page.waitForFunction(() => window.testCalls.velocity.some(v => v.angularZ > 0));
+  const leftCmd = await page.evaluate(() => window.testCalls.velocity.find(v => v.angularZ > 0));
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
-  const leftCmd = await page.evaluate(() => window.testCalls.velocity[window.testCalls.velocity.length - 1]);
+  await manualIdleAfterRelease(page, 0);
   expect(leftCmd).toMatchObject({ linearX: 0, angularZ: 0.3 });
 
   // 3. Quay phải: angularZ < 0, linearX === 0
-  await page.getByTestId('manual-mode-toggle').click();
   await page.evaluate(() => { window.testCalls.velocity = []; });
   await holdJoystick(page, 'right');
-  await page.waitForFunction(() => window.testCalls.velocity.length > 0);
+  await page.waitForFunction(() => window.testCalls.velocity.some(v => v.angularZ < 0));
+  const rightCmd = await page.evaluate(() => window.testCalls.velocity.find(v => v.angularZ < 0));
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
-  const rightCmd = await page.evaluate(() => window.testCalls.velocity[window.testCalls.velocity.length - 1]);
+  await manualIdleAfterRelease(page, 0);
   expect(rightCmd).toMatchObject({ linearX: 0, angularZ: -0.3 });
 
   // 4. Camera sau do người dùng chọn; joystick tiến vẫn theo thân robot.
   await page.getByTestId('navigation-camera-select-rear').click();
   await expect(page.getByTestId('navigation-camera-health')).toContainText('Đang phát');
+  await expect(page.getByTestId('manual-mode-toggle')).not.toBeChecked();
   await page.getByTestId('manual-mode-toggle').click();
   await page.evaluate(() => { window.testCalls.velocity = []; });
   await holdJoystick(page, 'forward');
@@ -176,9 +189,10 @@ test('C8-03: lùi/quay trái/quay phải đúng dấu/đơn vị; chọn camera 
     });
     throw new Error(`NO_FORWARD_AFTER_CAMERA_SWITCH ${JSON.stringify(diagnostics)}`, { cause: error });
   }
+  const fwdRearCmd = await page.evaluate(() => window.testCalls.velocity.find(v => v.linearX > 0));
+  const stops = await page.evaluate(() => window.testCalls.stop.length);
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
-  const fwdRearCmd = await page.evaluate(() => window.testCalls.velocity[window.testCalls.velocity.length - 1]);
+  await manualIdleAfterRelease(page, stops);
   expect(fwdRearCmd).toMatchObject({ linearX: 0.3, angularZ: 0 });
 });
 
@@ -236,7 +250,7 @@ test('MJ-B01: Mapping dừng có bằng chứng trước khi lưu; camera không
   await expect(page.getByTestId('navigation-camera-health')).toContainText('Live');
 });
 
-test('C8-04: pointercancel + lostcapture stop', async ({ page }) => {
+test('C8-04: pointercancel + lostcapture gửi zero nhưng giữ manual', async ({ page }) => {
   await openNavigation(page);
   await page.getByTestId('manual-mode-toggle').click();
   const stick = joystick(page);
@@ -244,24 +258,22 @@ test('C8-04: pointercancel + lostcapture stop', async ({ page }) => {
   // Test 1: pointercancel ngừng publisher
   await holdJoystick(page, 'forward');
   await page.waitForFunction(() => window.testCalls.velocity.some(v => v.linearX > 0));
+  const stops = await page.evaluate(() => window.testCalls.stop.length);
 
   await stick.dispatchEvent('pointercancel', { pointerId: 1 });
-  await confirmedAndQuiet(page); // Prove cancellation works BEFORE normal mouse release.
+  await manualIdleAfterRelease(page, stops); // Prove cancellation works BEFORE normal mouse release.
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
   const vel1 = await page.evaluate(() => window.testClient._sharedRobotState.getSnapshot().velocity);
   expect(vel1.linearX).toBe(0);
 
   // Test 2: lostpointercapture ngừng publisher
-  await page.getByTestId('manual-mode-toggle').click();
   await page.evaluate(() => { window.testCalls.velocity = []; });
   await holdJoystick(page, 'forward');
   await page.waitForFunction(() => window.testCalls.velocity.some(v => v.linearX > 0));
 
   await stick.dispatchEvent('lostpointercapture', { pointerId: 1 });
-  await confirmedAndQuiet(page);
+  await manualIdleAfterRelease(page, stops);
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
   const vel2 = await page.evaluate(() => window.testClient._sharedRobotState.getSnapshot().velocity);
   expect(vel2.linearX).toBe(0);
 });
@@ -297,7 +309,7 @@ test('C8-05: hai pointer trên joystick: chỉ một publisher duy nhất', asyn
 
   // Thả pointer 1 -> dừng lái
   await page.mouse.up();
-  await expect(page.getByTestId('stop-status')).toContainText('Đã xác nhận');
+  await manualIdleAfterRelease(page, stops);
   const vel = await page.evaluate(() => window.testClient._sharedRobotState.getSnapshot().velocity);
   expect(vel.linearX).toBe(0);
 });
@@ -632,6 +644,27 @@ test('NAV-MANUAL-TOGGLE: bật không tự chạy; tắt khi đang lái dừng v
   await expect(toggle).not.toBeChecked();
   await expectJoystickEnabled(page, false);
   expect((await page.evaluate(() => window.testClient.getControlState())).payload.ownership).toBe('none');
+});
+
+test('NAV-MANUAL-KEY-RELEASE: nhả phím gửi zero, switch vẫn bật và lái lại được', async ({ page }) => {
+  await openNavigation(page);
+  const toggle = page.getByTestId('manual-mode-toggle');
+  await toggle.click();
+  await expectJoystickEnabled(page, true);
+  const stops = await page.evaluate(() => window.testCalls.stop.length);
+
+  await page.keyboard.down('KeyW');
+  await expect.poll(() => page.evaluate(() =>
+    window.testCalls.velocity.some(v => v.linearX > 0))).toBe(true);
+  await page.keyboard.up('KeyW');
+  await manualIdleAfterRelease(page, stops);
+
+  const count = await page.evaluate(() => window.testCalls.velocity.length);
+  await page.keyboard.down('KeyA');
+  await expect.poll(() => page.evaluate(start =>
+    window.testCalls.velocity.slice(start).some(v => v.angularZ > 0), count)).toBe(true);
+  await page.keyboard.up('KeyA');
+  await manualIdleAfterRelease(page, stops);
 });
 
 test('NAV-MANUAL-PENDING: tắt khi acquire pending không cho response muộn bật lại', async ({ page }) => {

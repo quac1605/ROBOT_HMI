@@ -2,6 +2,7 @@ export function createTeleopHoldController({
   getLatest,
   sendVelocity,
   requestStop,
+  releaseKeepsLease = false,
   onError = () => {},
   setEvery = (callback, milliseconds) => setInterval(callback, milliseconds),
   clearEvery = timer => clearInterval(timer),
@@ -12,6 +13,10 @@ export function createTeleopHoldController({
   let disposed = false;
   let leaseId = null;
   let sequence = 0;
+  const releaseReasons = new Set([
+    'POINTER_UP', 'POINTER_CANCEL', 'CAPTURE_LOST', 'JOYSTICK_CENTER', 'KEY_UP',
+  ]);
+  const zero = Object.freeze({ linearX: 0, angularZ: 0 });
 
   function validVector(vector, limits) {
     return Boolean(
@@ -31,6 +36,15 @@ export function createTeleopHoldController({
   function stop(reason = 'RELEASED', inputOwner = null) {
     if (!active) return false;
     if (inputOwner !== null && active.inputOwner !== inputOwner) return false;
+
+    // Nhả joystick/phím chỉ đổi command thành zero, giữ timer gửi zero để
+    // watchdog 300 ms không thu hồi lease khi người dùng vẫn bật manual.
+    if (releaseKeepsLease && releaseReasons.has(reason)) {
+      if (active.inputOwner === null) return false;
+      active = { ...active, inputOwner: null, vector: zero };
+      send();
+      return active !== null;
+    }
 
     // Fence local publisher trước khi gửi bất kỳ request bất đồng bộ nào.
     active = null;
@@ -85,7 +99,7 @@ export function createTeleopHoldController({
 
   return {
     start(inputOwner, vector) {
-      if (disposed || active || !inputOwner || isZero(vector)) return false;
+      if (disposed || (active && active.inputOwner !== null) || !inputOwner || isZero(vector)) return false;
       const current = getLatest();
       if (!current.allowed || !current.lease || !current.freshnessToken ||
           !validVector(vector, current.lease.limits)) return false;
@@ -100,8 +114,8 @@ export function createTeleopHoldController({
         vector: { linearX: vector.linearX, angularZ: vector.angularZ },
       };
       send();
-      if (active) timer = setEvery(send, periodMs);
-      return Boolean(active);
+      if (active && timer === null) timer = setEvery(send, periodMs);
+      return Boolean(active?.inputOwner);
     },
 
     update(inputOwner, vector) {

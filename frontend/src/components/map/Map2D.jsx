@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Box, Button, ButtonGroup } from '@mui/material';
+import { Box, Button } from '@mui/material';
 import { isInsideMap, svgToWorld, worldToSvg, worldYawToSvgDegrees } from '../../utils/mapCoordinates.js';
 import { mapContextKey, geometryKey } from '../../utils/mapRenderModel.js';
 
@@ -338,11 +338,7 @@ export default function Map2D({
   return (
     <Box sx={{ userSelect: 'none', WebkitUserSelect: 'none' }} onDragStart={(e) => e.preventDefault()}>
       <Box sx={{ mb: 1, display: 'flex', gap: 1 }}>
-        <ButtonGroup size="small" variant="outlined" aria-label="Điều khiển phóng to thu nhỏ bản đồ">
-          <Button onClick={() => zoom(0.8)} aria-label="Phóng to bản đồ">Phóng to (+)</Button>
-          <Button onClick={() => zoom(1.25)} aria-label="Thu nhỏ bản đồ">Thu nhỏ (-)</Button>
-          <Button onClick={handleFit} aria-label="Khung nhìn vừa bản đồ">Vừa bản đồ</Button>
-        </ButtonGroup>
+        <Button size="small" variant="outlined" onClick={handleFit} aria-label="Khung nhìn vừa bản đồ">Vừa bản đồ</Button>
       </Box>
 
       <Box

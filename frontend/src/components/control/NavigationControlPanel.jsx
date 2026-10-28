@@ -139,7 +139,7 @@ export function NavigationControlProvider({ children }) {
     return pending;
   }, [actions]);
   const { start, update, stop, cancel } = useTeleopHold({
-    getLatest, sendVelocity, requestStop, onError: reportError,
+    getLatest, sendVelocity, requestStop, onError: reportError, releaseKeepsLease: true,
   });
   const manualStop = useCallback(() => {
     if (!stop('MANUAL')) void requestStop().catch(reportError);

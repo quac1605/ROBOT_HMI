@@ -1,10 +1,11 @@
-# Khởi động ROBOT_HMI, xem camera, bản đồ `/map` và vị trí `/odom` trong LAN
+# Khởi động ROBOT_HMI, xem camera, `/gesture`, bản đồ `/map` và vị trí `/odom` trong LAN
 
 Tài liệu này dành cho người mới tiếp quản repository tại
 `/home/vistar/projects/ROBOT_HMI`. Mục tiêu của lần chạy là: mở trang HMI từ
 một máy khác trong LAN, đăng nhập bằng tài khoản đã có, xem camera trước/sau
 và bản đồ ROS `/map` trên Navigation hoặc Mapping. Trang Navigation còn hiển thị
-tọa độ và hướng robot từ `/odom`. Hướng dẫn này dùng **rosbridge cài bằng APT
+tọa độ và hướng robot từ `/odom`, trạng thái nhận diện cử chỉ từ `/gesture` cạnh
+ô camera. Hướng dẫn này dùng **rosbridge cài bằng APT
 trong `/opt/ros/jazzy`** và cấu hình LAN của repository hiện tại. Nếu mạng
 thay đổi, kiểm lại IP trước khi chạy.
 
@@ -29,7 +30,7 @@ Máy xem web ── WebRTC UDP :8189 ──────────────�
                               └── API/WS loopback ──> Backend :3001 ── PostgreSQL dev
                                                         ▲
 Node ROS phát /map ── nav_msgs/msg/OccupancyGrid ──> worker rclpy ──> API bản đồ
-Node ROS phát /odom, /cmd_vel, /tf, /tf_static ──> rosbridge_server :9090
+Node ROS phát /odom, /cmd_vel, /gesture, /tf, /tf_static ──> rosbridge_server :9090
                                                        ⇅ WebSocket loopback
                                             Backend :3001 ── /cmd_in ──> robot
 ```
@@ -39,8 +40,8 @@ Node ROS phát /odom, /cmd_vel, /tf, /tf_static ──> rosbridge_server :9090
 | Camera ROS node | Máy Ubuntu gắn camera | Publish hai topic ảnh. Chỉ chạy **một** node. |
 | ROS camera gateway | Cùng máy Ubuntu | Subscribe hai topic, kiểm metadata, mã hóa video. |
 | MediaMTX | Cùng máy Ubuntu | Nhận RTP trên loopback; cấp WebRTC video cho browser. |
-| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_vel` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
-| rosbridge_server | Cùng máy Ubuntu | Cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và phát lệnh `/cmd_in`. |
+| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_vel`, `/gesture` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
+| rosbridge_server | Cùng máy Ubuntu | Cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và phát lệnh `/cmd_in`. |
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
@@ -174,7 +175,7 @@ chỉ để cài rosbridge; rosbridge không phụ thuộc SDK camera.
 Nếu lệnh kiểm Python ROS ở mục 2 thất bại, cài bằng
 `sudo apt install ros-jazzy-rclpy ros-jazzy-nav-msgs` rồi kiểm lại sau khi
 source Jazzy. Backend dùng
-rosbridge để đọc `/odom`, `/cmd_vel` và TF, đồng thời phát `/cmd_in`; worker
+rosbridge để đọc `/odom`, `/cmd_vel`, `/gesture` và TF, đồng thời phát `/cmd_in`; worker
 `/map` dùng `rclpy` riêng. Chỉ cần rosbridge trên máy Ubuntu chạy backend;
 browser không kết nối trực tiếp tới cổng `9090`.
 
@@ -474,7 +475,13 @@ từ bánh xe. Sau khi Terminal R và A đã chạy, kiểm thêm
 `STOP` với vận tốc 0 và `target=[]`; sau đó chỉ phát khi có lệnh được chấp nhận.
 Không gửi lệnh thử tới robot chỉ để kiểm việc khởi động web.
 Khi ROS và điều kiện điều khiển của HMI sẵn sàng, trên NavigationPage bật manual
-phát `MANUAL`, tắt manual phát `AUTO`. Nút **Chọn điểm hiện tại** hoặc **Chọn
+phát `MANUAL`. Nhả joystick hoặc phím W/A/S/D phát vận tốc 0 trong mode
+`MANUAL`; switch vẫn bật và có thể lái tiếp trên cùng quyền điều khiển. HMI
+tiếp tục gửi lệnh 0 khi đang chờ để watchdog không thu hồi quyền vì thiếu
+lệnh. Tắt switch manual trả quyền và phát `AUTO`; bấm **Yêu cầu dừng** hoặc
+Space phát `STOP` và trả quyền. Quyền điều khiển có thời hạn 15 giây và không
+tự gia hạn; nếu hết hạn, mất camera/trạng thái hoặc mất kết nối, switch sẽ tắt
+và cần bật lại khi điều kiện sẵn sàng. Nút **Chọn điểm hiện tại** hoặc **Chọn
 điểm đích** chỉ chọn công cụ trên bản đồ; sau khi nhấn/kéo/thả trên bản đồ,
 backend nhận `PUT /api/navigation/original-position` hoặc
 `PUT /api/navigation/target` và phát ngay một gói `AUTO` cập nhật
@@ -496,6 +503,42 @@ thực thi `/cmd_in` do robot xử lý. Nếu switch vẫn bị khóa, kiểm tr
 mới, camera đang chọn có frame mới, robot ở chế độ idle và không có lease hoặc
 yêu cầu dừng đang chờ. Sau khi mất rồi nối lại rosbridge, HMI trở về `STOP`;
 cần chọn lại mode hoặc gửi lại điểm đích.
+
+### 4.5. Trạng thái nhận diện cử chỉ từ `/gesture`
+
+Backend subscribe `/gesture` qua cùng rosbridge ở Terminal R, với kiểu
+`std_msgs/msg/Int32`. `gesture_node` nhận diện từ **camera trước** và gửi mã
+đã lọc; HMI đổi mã thành nhãn trong ô **Trạng thái:** cạnh video trên
+NavigationPage. Đây là thông tin nhận diện, **không phải lệnh `/cmd_in` mà HMI
+đã gửi hoặc chuyển động robot đã thực hiện**. Khi chọn Cam sau, nhãn vẫn phản
+ánh camera trước và giao diện ghi `(cam trước)` để tránh nhầm nguồn.
+
+| `data` trên `/gesture` | Nhãn trên NavigationPage |
+| --- | --- |
+| `0` | Đi tới |
+| `1` | Dừng |
+| `2` | Đi lùi |
+| `3` | Sang trái |
+| `4` | Sang phải |
+| `5` | Chưa nhận diện |
+| Mã khác | Không xác định |
+
+Node nguồn dự kiến publish cả mã `5` khi không nhận diện được cử chỉ, khoảng
+10 Hz. Nếu không có message mới trong **1000 ms** hoặc rosbridge ngắt kết nối,
+UI hiện **Mất tín hiệu**; trình duyệt mất luồng `robot.state` cũng hiện nhãn
+này. Terminal kiểm ROS phải dùng cùng `ROS_DOMAIN_ID`/DDS với Terminal R:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 topic info /gesture -v
+ros2 topic echo /gesture --once  # chỉ chạy khi có publisher; sẽ đợi message
+ros2 topic hz /gesture           # chạy liên tục, nhấn Ctrl+C để dừng
+```
+
+Kỳ vọng topic có kiểu `std_msgs/msg/Int32`, có publisher từ `gesture_node` và
+subscriber `rosbridge_websocket` sau khi Terminal R và A chạy. HMI chỉ đọc
+`/gesture`; các topic phụ `/gesture/name`, `/gesture/raw` và
+`/gesture/debug_image` trong `INTERFACE.md` không được dùng cho ô trạng thái.
 
 ## 5. Khởi động theo thứ tự: tối đa năm terminal
 
@@ -558,7 +601,7 @@ ros2 launch rosbridge_server rosbridge_websocket_launch.xml \
 
 Kỳ vọng log báo WebSocket server chạy ở cổng `9090`; `ss -lnt | grep :9090`
 phải cho thấy địa chỉ `127.0.0.1:9090`. Dùng cùng `ROS_DOMAIN_ID` và môi
-trường DDS với node phát `/odom`, `/map`, `/tf` và `/cmd_vel`. Workspace interface
+trường DDS với node phát `/odom`, `/map`, `/tf`, `/cmd_vel` và `/gesture`. Workspace interface
 phải được source để rosbridge nhận kiểu `robot_hmi_msgs/msg/CmdIn` của `/cmd_in`.
 Nếu `source .../ros2_ws/install/setup.bash` báo thiếu file, quay lại build ở
 mục 3.2. Nếu cổng do tiến trình khác chiếm, xác định nó trước khi dừng;
@@ -583,7 +626,7 @@ gán, chứng chỉ còn hạn/có SAN đúng IP và `backend/.env` tồn tại.
 Vite dev server. Vite proxy API/WS vào backend loopback và WHEP
 `/front/whep`, `/rear/whep` vào MediaMTX `https://<IP>:8889` bằng chứng chỉ
 đã kiểm. Với `ROSBRIDGE_URL` trong `backend/.env`, backend duy trì kết nối tới
-Terminal R, subscribe `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
+Terminal R, subscribe `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
 qua WebSocket `/ws`. Một lần `Ctrl+C` dừng cả backend lẫn Vite.
 
 Vite dev server phục vụ code hiện tại và hot reload; **không cần build trước
@@ -669,6 +712,7 @@ source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash
 ros2 topic info /map -v
 ros2 topic info /odom -v
 ros2 topic info /cmd_vel -v
+ros2 topic info /gesture -v
 ros2 topic info /cmd_in -v
 ros2 topic info /tf -v
 ros2 topic info /tf_static -v
@@ -677,8 +721,8 @@ ros2 topic info /tf_static -v
 Kỳ vọng `/map` có hai subscription của `robot_hmi_map_raster`. Để có ảnh bản đồ
 thật, còn cần `Publisher count: 1` trở lên. Nếu publisher bằng `0`, HMI sẽ báo
 đang chờ dữ liệu `/map`; đừng thử khởi động worker thứ hai.
-`/odom` và `/cmd_vel` phải có publisher từ robot và subscription từ
-`rosbridge_websocket`. `/cmd_in` có publisher từ rosbridge; không cần message
+`/odom`, `/cmd_vel` và `/gesture` cần publisher từ node nguồn tương ứng và
+subscription từ `rosbridge_websocket`. `/cmd_in` có publisher từ rosbridge; không cần message
 điều khiển khi chỉ xem. Khi map và odom khác frame, `/tf` hoặc `/tf_static`
 phải cung cấp transform `map ← odom` như mục 4.3. Nếu rosbridge chưa hiện
 trong ROS graph, kiểm Terminal R và `ROS_DOMAIN_ID`/DDS trước khi xem Navigation.
@@ -691,10 +735,10 @@ cd /home/vistar/projects/ROBOT_HMI
 source /home/vistar/.nvm/nvm.sh
 nvm use
 (cd backend && npm run test:unit)
-(cd frontend && node --test test/rosMapPose.test.mjs && npm run lint && npm run build)
+(cd frontend && node --test test/rosMapPose.test.mjs test/gestureStatus.test.mjs test/teleopManualRelease.test.mjs && npm run lint && npm run build)
 ```
 
-Các lệnh này kiểm logic `/cmd_in`, `/cmd_vel`, `/map`, `/odom`, TF và frontend
+Các lệnh này kiểm logic `/cmd_in`, `/cmd_vel`, `/gesture`, `/map`, `/odom`, TF và frontend
 theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở mục 4–7.
 
 ## 7. Mở và kiểm tra trên máy xem web
@@ -708,8 +752,12 @@ theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở
    cùng Origin nên không cần mở `https://<IP-UBUNTU>:8889/` trong browser.
 3. Đăng nhập bằng **tài khoản HMI dev đã có**. Mở Navigation; ô camera ở bên
    phải map. Chọn **Cam trước**, nhìn ảnh có thay đổi; chọn **Cam sau** và
-   kiểm lại. Sang Mapping và làm tương tự. Không cần bấm joystick hoặc tạo
-   phiên mapping để xem camera.
+   kiểm lại. Ô **Trạng thái:** cạnh video hiển thị cử chỉ nhận được từ
+   `/gesture`; khi xem Cam sau, nhãn `(cam trước)` cho biết nhận diện vẫn lấy từ
+   camera trước. Mã `5` hiện **Chưa nhận diện**; không có tín hiệu mới quá một
+   giây hiện **Mất tín hiệu**. Sang Mapping và kiểm camera tương tự; Mapping
+   không có ô trạng thái cử chỉ này. Không cần bấm joystick hoặc tạo phiên
+   mapping để xem camera và cử chỉ.
 4. Navigation mặc định chọn **ROS /map (trực tiếp)**. Khi node robot phát
    `/map`, ô bản đồ hiện lưới OccupancyGrid và tự cập nhật khi ô bản đồ đổi.
    Mapping cũng ưu tiên `/map` nếu chưa chọn bản đồ đã lưu. Có thể phóng to,
@@ -725,6 +773,9 @@ theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở
    đầu nhiệm vụ auto mà chưa chọn vị trí ban đầu, UI hỏi X/Y/góc trong hộp
    thoại; có thể chọn lại vị trí trước nhiệm vụ tiếp theo. Nếu chỉ kiểm camera,
    bản đồ và telemetry, không bấm các nút điều khiển.
+   Nếu thử điều khiển, bật **Bật chế độ manual**, giữ joystick hoặc W/A/S/D,
+   rồi nhả: robot nhận vận tốc 0 nhưng switch vẫn bật để lái tiếp trong thời
+   hạn quyền. Tắt switch để về `AUTO`; **Yêu cầu dừng** hoặc Space phát `STOP`.
 5. Nếu cần kiểm kỹ, trong DevTools Network: request
    `GET /api/cameras/front/stream` hoặc rear phải trả descriptor `kind=webrtc`;
    `POST https://<IP>:5173/front/whep` hoặc rear phải trả `201`. Khi có
@@ -786,6 +837,17 @@ build lại `robot_hmi_msgs` nếu file `.msg` không đổi. Có thể kiểm P
 cổng backend bằng `ss -ltnp 'sport = :3001'` và thời điểm nó khởi động bằng
 `ps -p <PID> -o lstart,cmd`. Không mở thêm backend thứ hai.
 
+### 7.2. Kiểm manual khi nhả joystick
+
+Dùng terminal kiểm ROS ở mục 7.1 và giữ lệnh `ros2 topic echo /cmd_in` chạy.
+Khi bật switch manual, gói mới phải có
+`mode: MANUAL`, `joystick.v_m: 0`, `joystick.v_rad: 0`. Giữ joystick theo
+một hướng: vận tốc tương ứng khác 0. Nhả tay: gói kế tiếp có vận tốc 0,
+`mode` vẫn là `MANUAL`, switch trên UI vẫn bật; thử lái lần nữa mà không cần
+bật switch lại. Tắt switch: gói `AUTO` với vận tốc 0. Bấm **Yêu cầu dừng**
+hoặc Space: gói `STOP` với vận tốc 0. Hãy thực hiện khi robot được phép nhận
+lệnh điều khiển.
+
 ## 8. Khi có lỗi, xem theo thứ tự
 
 | Hiện tượng | Kiểm tra đầu tiên | Dừng ở đâu? |
@@ -806,6 +868,9 @@ cổng backend bằng `ss -ltnp 'sport = :3001'` và thời điểm nó khởi �
 | Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, trạng thái `GET /api/ros-map`, request PNG; web kiểm revision mỗi giây và tự thử tải lại. Nếu publisher biến mất, backend xóa ảnh cache và chuyển về chờ. | ROS worker → API → browser. |
 | X/Y/góc quay trống hoặc `/odom` báo cũ | Kiểm publisher `/odom`, Terminal R ở cổng `9090`, `ROSBRIDGE_URL` trong `backend/.env`, `ROS_DOMAIN_ID`/DDS và log kết nối rosbridge. `/odom` phải tới đều trước khi hết hạn 1500 ms. | ROS `/odom` → rosbridge → backend `/ws`. |
 | Ô vận tốc luôn 0 | Kiểm robot publish `/cmd_vel` kiểu `geometry_msgs/msg/Twist`, rosbridge subscribe đúng topic và message tới trong 1500 ms. | ROS `/cmd_vel` → rosbridge → backend. |
+| Ô **Trạng thái:** cạnh camera hiện **Mất tín hiệu** | Kiểm `ros2 topic info /gesture -v`, `ros2 topic echo /gesture --once` và `ros2 topic hz /gesture` theo mục 4.5: cần publisher `std_msgs/msg/Int32` gửi đều, subscriber rosbridge, Terminal R/A cùng ROS domain và WebSocket `/ws` tới browser còn hoạt động. Quá 1000 ms không có message mới sẽ hiện nhãn này. | ROS `/gesture` → rosbridge → backend `/ws` → NavigationPage. |
+| Ô **Trạng thái:** hiện **Chưa nhận diện** dù có người trước camera | HMI đã nhận mã `5` từ `gesture_node`; kiểm camera trước và log/điều kiện nhận diện của node nguồn. Chọn Cam sau trên web không đổi nguồn cử chỉ. | `gesture_node` và camera trước. |
+| Nhả joystick làm switch manual tắt | Code mới giữ `MANUAL` và gửi vận tốc 0 khi nhả; tải lại trang và xác nhận Terminal A/Vite đang chạy code mới. Nếu tắt sau một khoảng thời gian, kiểm thời hạn quyền 15 giây, camera/trạng thái có còn mới và kết nối control còn hoạt động. Xem mục 7.2. | NavigationPage → control lease → `/cmd_in`. |
 | Rosbridge báo không biết kiểu `/cmd_in` | Build `robot_hmi_msgs` ở mục 3.2 rồi source `ROBOT_HMI/ros2_ws/install/setup.bash` trong Terminal R trước khi launch rosbridge hệ thống. | ROS interface → rosbridge. |
 | Bấm **Chọn điểm hiện tại/đích** nhưng `/cmd_in` không có gói mới | Chỉ bấm nút sẽ bật công cụ; phải nhấn/kéo/thả trên bản đồ. Nếu đã thao tác, xem status dưới nút và HTTP `PUT` như mục 7.1. `ESTOP_ACTIVE_OR_UNKNOWN` cho biết Terminal A vẫn chạy code backend cũ: khởi động lại Terminal A rồi tải lại trang. | NavigationPage → API → backend → rosbridge. |
 | Có X/Y/góc quay nhưng không thấy marker trên `/map` | So `header.frame_id` của `/odom` với frame của `/map`; nếu khác, kiểm TF `map ← odom` bằng `tf2_echo`. Pose cũ hoặc nằm ngoài lưới cũng không vẽ. | TF/định vị và phạm vi bản đồ. |

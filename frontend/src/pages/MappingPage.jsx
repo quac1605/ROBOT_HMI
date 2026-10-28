@@ -5,7 +5,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   CircularProgress,
   Stack,
   TextField,
@@ -54,7 +53,7 @@ async function trackAcceptedFinish(client, attempt, response) {
 export default function MappingPage() {
   const client = useRobotClient();
   const snapshot = useRobotStore((state) => state.snapshot);
-  const controlProfile = useControlStore((state) => state.controlProfile);
+
   const controlActions = useControlActions();
   const { stale: transportStale } = useRobotFreshness(2000);
 
@@ -64,7 +63,7 @@ export default function MappingPage() {
   const isProcessing = useMappingWorkflowStore((state) => state.processing);
   const isCoordinatorReady = useMappingWorkflowStore((state) => state.ready);
   const lastError = useMappingWorkflowStore((state) => state.lastError);
-  const trackedOperation = useMappingWorkflowStore((state) => state.trackedOperation);
+
   const finishAttempt = useMappingWorkflowStore((state) => state.finishAttempt);
   const finishUnknown = finishAttempt?.phase === 'unknown';
 
@@ -87,7 +86,7 @@ export default function MappingPage() {
   }, []);
 
   // Hook lấy dữ liệu OccupancyGrid theo viewerContext (live mapping hoặc vừa lưu)
-  const { normalizedGrid, status: gridStatus, error: gridError } = useMapGrid(viewerContext, {
+  const { normalizedGrid, error: gridError } = useMapGrid(viewerContext, {
     expectedFrameId: 'map',
   });
   const { raster, rasterError } = useOccupancyRaster(normalizedGrid);
@@ -288,58 +287,7 @@ export default function MappingPage() {
         {rosMapError && viewerContext?.kind !== 'saved' &&
           <Alert severity="warning">Không đọc được bản đồ ROS /map: {rosMapError.message}</Alert>}
 
-        {/* Thanh trạng thái phiên */}
-        <Card variant="outlined">
-          <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  Trạng thái:
-                </Typography>
-                {isStarting && <Chip label="Đang khởi động..." color="warning" size="small" />}
-                {isMappingActive && <Chip label="Đang quét SLAM (Live)" color="success" size="small" />}
-                {isFinishing && <Chip label="Đang lưu bản đồ..." color="info" size="small" />}
-                {isSaveFailed && <Chip label="Lưu thất bại" color="error" size="small" />}
-                {isSavedView && <Chip label="Bản đồ đã lưu" color="primary" size="small" />}
-                {!session && !isSavedView && <Chip label="Chưa có phiên" color="default" size="small" />}
 
-                <Chip
-                  label={controlProfile === 'mock' ? 'Mô phỏng' :
-                    controlProfile === 'hardware' ? 'ROS / phần cứng' : 'Chưa xác định nguồn'}
-                  variant="outlined"
-                  size="small"
-                />
-                {trackedOperation && (
-                  <Chip
-                    data-testid="mapping-job-status"
-                    label={`Job ${trackedOperation.type}: ${trackedOperation.status}`}
-                    variant="outlined"
-                    size="small"
-                    color={trackedOperation.status === 'failed' ? 'error' : 'info'}
-                  />
-                )}
-                {showingRosMap && (
-                  <Chip label={`Nguồn: ROS /map${rosMapError ? ' (kết nối gián đoạn)' : ''} · ${rosMapMetadata.geometry.width}×${rosMapMetadata.geometry.height} · ${rosMapMetadata.geometry.resolution.toFixed(3)} m/ô`}
-                    size="small" variant="outlined" color={rosMapError ? 'warning' : 'success'} />
-                )}
-                {!showingRosMap && gridStatus?.sourceState && (
-                  <Chip
-                    label={`Nguồn: ${gridStatus.sourceState}${gridStatus.lastSourceUpdateAgeMs != null ? ` (${Math.round(gridStatus.lastSourceUpdateAgeMs / 1000)}s)` : ''}`}
-                    size="small"
-                    variant="outlined"
-                    color={gridStatus.sourceState === 'stale' ? 'warning' : gridStatus.sourceState === 'offline' ? 'error' : 'default'}
-                  />
-                )}
-              </Stack>
-
-              {session && (
-                <Typography variant="body2" color="text.secondary">
-                  Phiên: <strong>{session.name}</strong> ({session.mappingSessionId})
-                </Typography>
-              )}
-            </Stack>
-          </CardContent>
-        </Card>
 
         {/* Bản đồ bên trái; camera và quy trình start/finish bên phải. */}
         <Box sx={{
