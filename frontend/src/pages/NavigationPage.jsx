@@ -34,9 +34,9 @@ export default function NavigationPage() {
   const catalogRevision = useMappingWorkflowStore(state => state.catalogRefreshRevision);
   const selectedMap = useNavigationWorkflowStore(state => state.selectedMap);
   const activeMissionId = useMissionStore(state => state.activeMissionId);
-  const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap();
   const supportsRosMap = typeof client.getRosMap === 'function';
   const showRosSource = mapSource === 'ros';
+  const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap(showRosSource);
   const savedMapKey = selectedMap && maps.some(map => keyOf(map) === keyOf(selectedMap))
     ? keyOf(selectedMap) : '';
   const showSavedMap = !showRosSource && Boolean(selectedMap) && !loading;

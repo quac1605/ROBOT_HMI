@@ -1,8 +1,9 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
+import { fileURLToPath } from 'node:url';
 import { demoAssetsPlugin } from './tooling/demoAssetsPlugin.mjs';
 
 const target = process.env.HMI_BACKEND_URL ?? 'http://127.0.0.1:3001';
@@ -72,20 +73,27 @@ const proxy = () => {
   return routes;
 };
 
-export default defineConfig({
-  plugins: [
-    react(),
-    demoAssetsPlugin(),
-    enableHttps && !https && basicSsl(),
-  ].filter(Boolean),
-  server: {
-    https,
-    proxy: proxy(),
-  },
-  // Serve built assets to other LAN devices without exposing the source/HMR
-  // endpoints of the development server. API and WS stay on the same origin.
-  preview: {
-    https,
-    proxy: proxy(),
-  },
+export default defineConfig(({ command, mode }) => {
+  const clientMode = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_ROBOT_CLIENT').VITE_ROBOT_CLIENT;
+  if (command === 'build' && !['mock', 'remote'].includes(clientMode)) {
+    throw new Error('VITE_ROBOT_CLIENT phải là mock hoặc remote khi build');
+  }
+
+  return {
+    plugins: [
+      react(),
+      demoAssetsPlugin(),
+      enableHttps && !https && basicSsl(),
+    ].filter(Boolean),
+    server: {
+      https,
+      proxy: proxy(),
+    },
+    // Serve built assets to other LAN devices without exposing the source/HMR
+    // endpoints of the development server. API and WS stay on the same origin.
+    preview: {
+      https,
+      proxy: proxy(),
+    },
+  };
 });

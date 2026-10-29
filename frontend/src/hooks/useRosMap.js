@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRobotClient } from './useRobotClient.js';
+import { stableStringify } from '../utils/stableStringify.js';
 
 const ROS_CONTEXT = Object.freeze({ kind: 'ros' });
 const POLL_MS = 1000;
 
-export function useRosMap() {
+export function useRosMap(enabled = true) {
   const client = useRobotClient();
   const [metadata, setMetadata] = useState(null);
   const [metadataError, setMetadataError] = useState(null);
@@ -15,42 +16,70 @@ export function useRosMap() {
   const revisionRef = useRef(currentRevision);
 
   useEffect(() => {
-    if (typeof client.getRosMap !== 'function') return undefined;
+    if (!enabled || typeof client.getRosMap !== 'function') return undefined;
     let active = true;
-    let timer;
+    let timer = null;
     let inFlight = false;
+    let refreshRequested = false;
+    let lastRefreshAt = -Infinity;
+
+    function clearPoll() {
+      clearTimeout(timer);
+      timer = null;
+    }
 
     async function refresh() {
-      if (inFlight) return;
+      if (!active || document.visibilityState === 'hidden') return;
+      if (inFlight) {
+        refreshRequested = true;
+        return;
+      }
+      clearPoll();
       inFlight = true;
+      lastRefreshAt = performance.now();
       try {
         const next = await client.getRosMap();
         if (!active) return;
-        setMetadata(next);
+        setMetadata(previous => stableStringify(previous) === stableStringify(next) ? previous : next);
         setMetadataError(null);
       } catch (cause) {
         if (!active) return;
         setMetadataError(cause);
       } finally {
         inFlight = false;
-        if (active) timer = setTimeout(refresh, POLL_MS);
+        if (active && document.visibilityState !== 'hidden') {
+          if (refreshRequested) {
+            refreshRequested = false;
+            void refresh();
+          } else {
+            timer = setTimeout(refresh, POLL_MS);
+          }
+        }
       }
     }
     function refreshOnFocus() {
-      if (document.visibilityState === 'hidden') return;
-      clearTimeout(timer);
+      if (document.visibilityState === 'hidden' || performance.now() - lastRefreshAt < POLL_MS) return;
+      clearPoll();
+      void refresh();
+    }
+    function refreshOnVisibility() {
+      clearPoll();
+      if (document.visibilityState === 'hidden') {
+        refreshRequested = false;
+        return;
+      }
       void refresh();
     }
     void refresh();
-    document.addEventListener('visibilitychange', refreshOnFocus);
+    document.addEventListener('visibilitychange', refreshOnVisibility);
     window.addEventListener('focus', refreshOnFocus);
     return () => {
       active = false;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refreshOnFocus);
+      clearPoll();
+      document.removeEventListener('visibilitychange', refreshOnVisibility);
       window.removeEventListener('focus', refreshOnFocus);
     };
-  }, [client]);
+  }, [client, enabled]);
 
   useEffect(() => {
     revisionRef.current = currentRevision;

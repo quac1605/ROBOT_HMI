@@ -2,6 +2,10 @@
 
 Tài liệu này mô tả dữ liệu trao đổi giữa HMI (backend Node.js và web frontend) và robot chạy **ROS 2 Jazzy**: topic nào HMI nhận, topic nào HMI gửi, kiểu dữ liệu từng topic, sơ đồ hệ thống và phương thức truyền tin trên từng chặng. NavigationPage hiển thị tọa độ/hướng từ `/odom` và đặt marker lên `/map` sau khi đổi hệ tọa độ bằng TF khi cần.
 
+**Nguồn dữ liệu vận hành:** màn hình live trong chế độ `remote` lấy lưới trực tiếp từ topic ROS 2 `/map` qua `occupancy_map_worker.py` và API `/api/ros-map`; pose/odom đến từ `/odom` qua rosbridge rồi tới `robot.state`. Bản đồ đã lưu là snapshot lịch sử được chọn riêng; client `mock` chỉ dùng để phát triển và kiểm thử. Nếu ROS `/map` chưa sẵn sàng, live view chờ hoặc báo lỗi, không thay bằng lưới mock. Việc frontend tạm dừng GET metadata `/api/ros-map` khi tab ẩn hoặc đang xem bản đồ đã lưu không dừng subscription `/map` của backend; khi trở lại live view, frontend refresh ngay. Để dùng hai nguồn ROS này cần bật `ROS_MAP_ENABLED=true`, cấu hình `ROSBRIDGE_URL` và có topic tương ứng. Các phép đo bằng mock trong `OPTIMIZATION_BASELINE.md` chỉ là fixture kiểm thử, không đo ROS thực.
+
+**Giới hạn lưu bản đồ:** `finish_mapping` trên backend hiện lấy snapshot từ mock adapter, nên map lịch sử mới lưu ở chế độ `remote` chưa phản ánh chắc chắn ROS `/map`. Việc chuyển luồng lưu sang snapshot ROS cần thiết kế và kiểm thử riêng; chi tiết trong `OPTIMIZATION_BASELINE.md`.
+
 Người đọc: nhóm làm phần robot ROS 2, và người phát triển backend/frontend của dự án. Phụ lục ở cuối (mục 10–13) dành riêng cho người viết tiếp code.
 
 File cấu hình liên quan:
@@ -203,7 +207,7 @@ Các trường `linear.y`, `linear.z`, `angular.x`, `angular.y` được bỏ qu
 
 ### 3.4 `/map`: `nav_msgs/msg/OccupancyGrid`
 
-`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. NavigationPage dùng lưới ROS trực tiếp để xem; muốn đặt waypoint hoặc tạo nhiệm vụ, người dùng chọn bản đồ đã lưu.
+`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. NavigationPage và MappingPage dùng lưới ROS trực tiếp trong live view của chế độ `remote`; bản đồ đã lưu là snapshot lịch sử do người dùng chọn, đồng thời vẫn hỗ trợ quy trình waypoint/nhiệm vụ hiện có.
 
 ### 3.5 `/image_front`, `/image_rear`: `sensor_msgs/msg/Image`
 
@@ -490,7 +494,9 @@ Các lệnh `info`, `echo`, `hz` và `tf2_echo` chỉ đọc dữ liệu, phù h
 | Giả lập robot phát `/cmd_vel` | `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.1}}"` |
 | Phát thử chuỗi gói `/cmd_in` trên ROS domain thử nghiệm cô lập (không cần backend) | `cd backend && HMI_CMDIN_DEMO_ACK=isolated-test-robot node scripts/cmdin-demo.mjs ws://127.0.0.1:9090` |
 | Test unit (rosbridge giả, không cần ROS) | `cd backend && npm run test:unit` |
-| Test luồng trạng thái qua rosbridge thật, dùng topic `/hmi_ros_live_<pid>/...` riêng | `cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live` |
+| Test luồng trạng thái qua rosbridge thật; **có publish** trên topic `/hmi_ros_live_<pid>/...` riêng, không phát `/cmd_in` | `cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live` |
+
+Sau tối ưu ngày 2026-10-29, backend unit đạt **36/36** test, Node trong `docs/test/` đạt **206/206** test và Playwright browser đạt **69/69** test trên môi trường có quyền bind loopback. Bộ test dùng mock/fake source và không chứng minh độ trễ hoặc tần suất dữ liệu ROS trên robot thật; xem `OPTIMIZATION_BASELINE.md`.
 
 Script demo phát từng bước cách nhau 1 giây: `SLAM` và joystick tiến/nhả, kết thúc mapping về `STOP`, bật `MANUAL` để lái tiến/trái/phải/lùi/nhả, trả quyền về `AUTO`, yêu cầu `STOP`, đặt vị trí ban đầu và hai đích trong `AUTO`, rồi hủy nhiệm vụ về `STOP`. Kiểm tra bằng `ros2 topic echo /cmd_in`.
 

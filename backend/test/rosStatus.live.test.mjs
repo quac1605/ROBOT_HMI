@@ -2,24 +2,23 @@
  * backend/test/rosStatus.live.test.mjs
  *
  * KIỂM THỬ VỚI ROS 2 THẬT: phát odom và Twist trên topic riêng của tiến trình test,
- * rồi kiểm tra backend runtime nhận và chuyển thành robot.state.
- * Cả hai đi qua rosbridge_server thật, message chạy qua ROS 2 (không dùng rosbridge giả).
+ * rồi kiểm tra pipeline rosbridge -> rosStatusService -> robot.state.
+ * Không dựng full runtime vì nó phát STOP lên /cmd_in khi nối rosbridge.
  *
  * Chạy (cần rosbridge đang mở, ví dụ trong container ros:jazzy):
  *   ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live
  * Không đặt ROSBRIDGE_URL thì toàn bộ test được bỏ qua (skip).
- * Test không publish lên /odom hoặc /cmd_vel thật của robot.
+ * Test chỉ publish lên topic test riêng, không lên /odom, /cmd_vel hoặc /cmd_in thật.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { WebSocket } from 'ws';
-import { stringify as stringifyYaml } from 'yaml';
 import { RobotStateSchema } from '@robot-hmi/contracts/robotState';
-import { createRobotRuntime } from '../src/runtime.js';
+import { createBackendRobotState } from '../src/runtime.js';
+import { createRosbridgeClient } from '../src/ros/rosbridgeClient.js';
+import { createRosStatusService } from '../src/services/rosStatusService.js';
+import { createRobotStateService } from '../src/services/robotStateService.js';
 import { loadRosStatusSpec } from '../src/ros/rosStatusSpec.js';
 import { createFakeRegistry, odometry, twist, waitFor } from './helpers/rosStatusFixtures.mjs';
 
@@ -68,25 +67,29 @@ async function connectRobotPublisher(url) {
 }
 
 test('ROS 2 thật: topic test riêng -> backend robot.state', { skip: SKIP }, async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'hmi-ros-live-'));
-    const specPath = join(dir, 'ros_status.yaml');
-    writeFileSync(specPath, stringifyYaml(spec));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    // Bên ĐÓN: backend runtime đầy đủ với topic test riêng, nối rosbridge thật.
+    // Bên ĐÓN: chỉ dựng đường trạng thái, không tạo /cmd_in publisher.
     const registry = createFakeRegistry();
-    const runtime = createRobotRuntime({
-        pool: { query: async () => { throw new Error('DB không dùng trong test này'); } },
-        config: { ROSBRIDGE_URL },
-        lifecycle: { authBootEpoch: 'epoch-live', onRevoke: () => () => {} },
-        connectionRegistry: registry,
-        mapPersistence: { getReadyMap: async () => null },
-        assetStore: {},
-        rosStatusSpecPath: specPath,
+    const sharedRobotState = createBackendRobotState();
+    const rosbridge = createRosbridgeClient({
+        url: ROSBRIDGE_URL,
+        reconnectMs: spec.bridge.reconnect_ms,
     });
-    t.after(() => runtime.dispose());
+    const robotStateService = createRobotStateService({
+        sharedRobotState, registry, lifecycle: { authBootEpoch: 'epoch-live' },
+    });
+    const rosStatusService = createRosStatusService({
+        sharedRobotState, spec, client: rosbridge, ownsClient: false,
+    });
+    rosbridge.start();
+    rosStatusService.start();
+    t.after(() => {
+        rosStatusService.dispose();
+        robotStateService.dispose();
+        rosbridge.dispose();
+    });
     const robot = await connectRobotPublisher(ROSBRIDGE_URL);
     t.after(async () => robot.close());
-    const state = () => runtime.sharedRobotState.getSnapshot();
+    const state = () => sharedRobotState.getSnapshot();
 
     await t.test(`đẩy ${POSE.topic} (x=1.5, y=-0.8, yaw=45°) và ${VELOCITY.topic} (0.3 m/s, 0.2 rad/s)`, async () => {
         robot.stream(POSE.topic, odometry({ x: 1.5, y: -0.8, yaw: Math.PI / 4 }));

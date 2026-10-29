@@ -1,11 +1,19 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
-import AppShell from './components/layout/AppShell.jsx';
-import RobotOperationCoordinator from './components/RobotOperationCoordinator.jsx';
-import ControlOperationCoordinator from './components/ControlOperationCoordinator.jsx';
 import RequireAuth from './auth/RequireAuth.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import MappingPage from './pages/MappingPage.jsx';
-import NavigationPage from './pages/NavigationPage.jsx';
+
+const ProtectedShell = lazy(() => import('./components/layout/ProtectedShell.jsx'));
+const NavigationPage = lazy(() => import('./pages/NavigationPage.jsx'));
+
+function LoadingRoute() {
+  return <p role="status">Đang tải giao diện…</p>;
+}
+
+function DeferredRoute({ children }) {
+  return <Suspense fallback={<LoadingRoute />}>{children}</Suspense>;
+}
 
 export default function App() {
   return (
@@ -16,19 +24,13 @@ export default function App() {
       {/* Nhóm các route yêu cầu đăng nhập */}
       <Route element={<RequireAuth />}>
         <Route
-          element={
-            <RobotOperationCoordinator>
-              <ControlOperationCoordinator>
-                <AppShell />
-              </ControlOperationCoordinator>
-            </RobotOperationCoordinator>
-          }
+          element={<DeferredRoute><ProtectedShell /></DeferredRoute>}
         >
           <Route index element={<Navigate to="/navigation" replace />} />
           {/* StatusPage đã gộp vào NavigationPage (cửa sổ trạng thái nổi); giữ /status để link cũ không gãy */}
           <Route path="/status" element={<Navigate to="/navigation" replace />} />
           <Route path="/mapping" element={<MappingPage />} />
-          <Route path="/navigation" element={<NavigationPage />} />
+          <Route path="/navigation" element={<DeferredRoute><NavigationPage /></DeferredRoute>} />
           <Route path="/gesture" element={<Navigate to="/navigation" replace />} />
           <Route path="/teleop" element={<Navigate to="/navigation" replace />} />
         </Route>

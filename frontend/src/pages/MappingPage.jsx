@@ -85,20 +85,23 @@ export default function MappingPage() {
     }
   }, []);
 
-  // Hook lấy dữ liệu OccupancyGrid theo viewerContext (live mapping hoặc vừa lưu)
-  const { normalizedGrid, error: gridError } = useMapGrid(viewerContext, {
+  // Live remote luôn dùng ROS /map; lưới đã lưu và mock dùng map-grid.
+  const gridContext = client.kind === 'remote' && viewerContext?.kind !== 'saved'
+    ? null : viewerContext;
+  const { normalizedGrid, error: gridError } = useMapGrid(gridContext, {
     expectedFrameId: 'map',
   });
   const { raster, rasterError } = useOccupancyRaster(normalizedGrid);
-  const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap();
+  const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } =
+    useRosMap(viewerContext?.kind !== 'saved');
 
-  // Context Guard: Chỉ tạo renderModel khi raster thực sự khớp với viewerContext
+  // Chỉ tạo renderModel khi raster khớp với nguồn lưới đang được phép hiển thị.
   const renderModel = useMemo(() => {
-    if (raster && sameMapContext(raster.context, viewerContext)) {
+    if (raster && sameMapContext(raster.context, gridContext)) {
       return raster;
     }
     return null;
-  }, [raster, viewerContext]);
+  }, [raster, gridContext]);
 
   // Context-safe Robot Pose: Ẩn pose nếu pose từ context khác
   const visiblePose = useMemo(() => {
@@ -112,10 +115,10 @@ export default function MappingPage() {
     });
   }, [snapshot, viewerContext, renderModel]);
 
-  // Bản đồ /map thật được ưu tiên cho màn hình live; pose /odom chỉ được vẽ
+  // Bản đồ /map được hiển thị cho màn hình live; pose /odom chỉ được vẽ
   // sau khi đã ở cùng frame (trực tiếp hoặc qua TF do backend cung cấp).
   const showingRosMap = Boolean(rosMapModel && viewerContext?.kind !== 'saved');
-  const displayedModel = showingRosMap ? rosMapModel : renderModel;
+  const displayedModel = showingRosMap ? rosMapModel : gridContext ? renderModel : null;
   const rosPose = resolveRosMapPose(snapshot, rosMapModel?.geometry, { transportStale });
   const displayedPose = showingRosMap
     ? rosPose.pose
@@ -329,10 +332,10 @@ export default function MappingPage() {
                       ? 'Đang khởi động SLAM…'
                       : isFinishing
                         ? 'Đang lưu bản đồ…'
-                        : rosMapMetadata?.status === 'waiting' && !viewerContext
-                          ? 'Đang chờ dữ liệu ROS /map…'
-                        : rosMapMetadata?.status === 'offline' && !viewerContext
-                          ? 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'
+                        : client.kind === 'remote' && viewerContext?.kind !== 'saved'
+                          ? rosMapMetadata?.status === 'offline'
+                            ? 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'
+                            : 'Đang chờ dữ liệu ROS /map…'
                         : session
                           ? 'Đang chờ OccupancyGrid của phiên mapping…'
                         : isSavedView

@@ -28,14 +28,10 @@ export function createMapGridService({ pool, mapPersistence, adapter, registry, 
         const result = await pool.query(
             "SELECT metadata FROM map_revisions WHERE status = 'ready' ORDER BY created_at DESC"
         );
-        const list = [];
-        for (const row of result.rows) {
-            const metadata = MapMetadataSchema.parse(row.metadata);
-            // A DB row marked ready is insufficient if an asset disappeared.
-            try { await mapPersistence.getReadyMap(metadata.id, metadata.revision); }
-            catch { throw mapError('MAP_ASSET_UNAVAILABLE', 503); }
-            list.push(metadata);
-        }
+        const list = result.rows.map(row => MapMetadataSchema.parse(row.metadata));
+        // Keep the original order and fail closed if any ready asset is missing.
+        try { await mapPersistence.verifyReadyMaps(list); }
+        catch { throw mapError('MAP_ASSET_UNAVAILABLE', 503); }
         return ListMapsResponseSchema.parse(list);
     }
 

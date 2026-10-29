@@ -73,6 +73,25 @@ async function spaNavigate(page, label, pathname) {
   await expect(page).toHaveURL(new RegExp(`${pathname}$`));
 }
 
+async function readMappingSourceState(page, mappingSessionId) {
+  return page.evaluate(async sessionId => {
+    const { robotClient } = await import('/src/clients/index.js');
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { unsubscribe(); reject(new Error('MAP_STATUS_TIMEOUT')); }, 2000);
+      const unsubscribe = robotClient.subscribeMapGrid(
+        { kind: 'mapping', mappingSessionId: sessionId },
+        event => {
+          if (event.type !== 'map.status') return;
+          clearTimeout(timer);
+          unsubscribe();
+          resolve(event.payload.sourceState);
+        },
+        { subscriptionId: `source-state-${crypto.randomUUID()}` }
+      );
+    });
+  }, mappingSessionId);
+}
+
 async function waitForRasterPipeline(page, trigger) {
   return page.evaluate(async (triggerSource) => {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -247,7 +266,9 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     })).toBeNull();
     await expect(page.getByText(/Chưa gửi mission/)).toBeVisible();
     const initial = await page.locator(SVG).getAttribute('viewBox');
-    await page.getByRole('button', { name: 'Phóng to bản đồ' }).click();
+    await page.locator(SVG).hover();
+    await page.mouse.wheel(0, -120);
+    await expect.poll(() => page.locator(SVG).getAttribute('viewBox')).not.toBe(initial);
     const zoomed = await page.locator(SVG).getAttribute('viewBox');
     expect(zoomed).not.toBe(initial);
     await page.getByRole('button', { name: 'Kéo xem bản đồ' }).click();
@@ -358,7 +379,10 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     const harness = page.locator('#map2d-acceptance-harness');
     const svg = harness.locator(SVG);
     await expect(svg).toBeVisible();
-    await harness.getByRole('button', { name: 'Phóng to bản đồ' }).click();
+    const initial = await svg.getAttribute('viewBox');
+    await svg.hover();
+    await page.mouse.wheel(0, -120);
+    await expect.poll(() => svg.getAttribute('viewBox')).not.toBe(initial);
     const zoomed = await svg.getAttribute('viewBox');
     await page.evaluate(() => window.__MAP2D_HARNESS__.render({ ...window.__MAP2D_HARNESS__.original }, 2));
     await expect(svg).toHaveAttribute('viewBox', zoomed);
@@ -500,7 +524,7 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
 
   test('Case 10: Mapping→Navigation→Mapping giữ session và live grid tiếp tục', async ({ page }) => {
     const started = await startSession(page, 'Route Continuity Browser');
-    await expect(page.getByText(/Phiên:/)).toContainText('Route Continuity Browser');
+    await expect(page.getByLabel('Tên bản đồ')).toHaveValue('Route Continuity Browser');
     await expect(page.locator(RASTER)).toBeVisible();
     const before = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getMapGrid({
       kind: 'mapping', mappingSessionId: sessionId,
@@ -509,7 +533,9 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     await expect(page.locator(RASTER)).toBeVisible();
     await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.advanceSourceStep(sessionId), started.mappingSessionId);
     await spaNavigate(page, 'Tạo bản đồ', '/mapping');
-    await expect(page.getByText(/Phiên:/)).toContainText(started.mappingSessionId);
+    await expect.poll(() => page.evaluate(() =>
+      window.__STAGE6_TEST_CONTROLS__.getActiveMappingSession()))
+      .toMatchObject({ session: { mappingSessionId: started.mappingSessionId } });
     const after = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getMapGrid({
       kind: 'mapping', mappingSessionId: sessionId,
     }), started.mappingSessionId);
@@ -556,7 +582,7 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     const beforeFailure = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getLiveSessionSnapshot(sessionId), started.mappingSessionId);
     await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.failNextSaveForSession(sessionId), started.mappingSessionId);
     await page.getByTestId('mapping-finish-button').click();
-    await expect(page.getByText('Lưu thất bại', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/Lưu thất bại\. Dữ liệu quét vẫn được giữ/)).toBeVisible({ timeout: 5_000 });
     await expect(page.locator(RASTER)).toBeVisible();
     await expect(page.locator(RASTER)).toHaveAttribute('href', /^blob:/);
     const afterFailure = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getLiveSessionSnapshot(sessionId), started.mappingSessionId);
@@ -565,9 +591,10 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     expect(await page.evaluate(async (mapName) => (await window.__STAGE6_TEST_CONTROLS__.listMaps())
       .filter((map) => map.name === mapName).length, name)).toBe(0);
     await page.getByRole('button', { name: 'Thử lại lưu bản đồ' }).click();
-    await expect(page.getByText('Bản đồ đã lưu', { exact: true })).toBeVisible({ timeout: 6_000 });
-    expect(await page.evaluate(async (mapName) => (await window.__STAGE6_TEST_CONTROLS__.listMaps())
-      .filter((map) => map.name === mapName).length, name)).toBe(1);
+    await expect(page.getByTestId('mapping-start-button')).toBeVisible({ timeout: 6_000 });
+    await expect.poll(() => page.evaluate(async mapName =>
+      (await window.__STAGE6_TEST_CONTROLS__.listMaps())
+        .filter(map => map.name === mapName).length, name)).toBe(1);
   });
 
   test('Case 13: Saved silence hợp lệ; live stale/offline/recovery không làm mới grid giả', async ({ page }) => {
@@ -581,7 +608,7 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
     const before = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getLiveSessionSnapshot(sessionId), started.mappingSessionId);
     await page.waitForTimeout(2_250);
     await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.emitSessionNow(sessionId), started.mappingSessionId);
-    await expect(page.getByText(/Nguồn: stale/)).toBeVisible();
+    expect(await readMappingSourceState(page, started.mappingSessionId)).toBe('stale');
     const stale = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getLiveSessionSnapshot(sessionId), started.mappingSessionId);
     expect(stale.gridRevision).toBe(before.gridRevision);
     expect(stale.grid.header.stamp).toEqual(before.grid.header.stamp);
@@ -595,21 +622,21 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
       controls.setMapScenario(sessionId, 'pause');
       return snapshot;
     }, started.mappingSessionId);
-    await expect(page.getByText(/Nguồn: stale/)).toBeVisible();
+    expect(await readMappingSourceState(page, started.mappingSessionId)).toBe('stale');
     expect(liveWithoutSourceUpdate.gridRevision).toBe(stale.gridRevision);
     await page.evaluate((sessionId) => {
       const controls = window.__STAGE6_TEST_CONTROLS__;
       controls.setMapScenario(sessionId, 'offline');
       controls.emitSessionNow(sessionId);
     }, started.mappingSessionId);
-    await expect(page.getByText(/Nguồn: offline/)).toBeVisible();
+    expect(await readMappingSourceState(page, started.mappingSessionId)).toBe('offline');
     await page.evaluate((sessionId) => {
       const controls = window.__STAGE6_TEST_CONTROLS__;
       controls.setMapScenario(sessionId, 'live');
       controls.advanceSourceStep(sessionId);
       controls.emitSessionNow(sessionId);
     }, started.mappingSessionId);
-    await expect(page.getByText(/Nguồn: live/)).toBeVisible();
+    expect(await readMappingSourceState(page, started.mappingSessionId)).toBe('live');
     const recovered = await page.evaluate((sessionId) => window.__STAGE6_TEST_CONTROLS__.getLiveSessionSnapshot(sessionId), started.mappingSessionId);
     expect(recovered.gridRevision).toBe(stale.gridRevision); // Recovery nguồn không tự lái.
     await driveMappingWithFacade(page, started.mappingSessionId);
@@ -661,10 +688,14 @@ test.describe('Chặng 6 — Chromium acceptance với production modules và or
   });
 
   test('Case 15: Full reload ghi rõ mock in-memory, không tuyên bố backend recovery', async ({ page }) => {
-    await page.goto('/mapping');
-    await expect(page.getByText(/Mock lưu trong bộ nhớ; tải lại toàn bộ trang sẽ mất phiên/)).toBeVisible();
+    await startSession(page, 'Reload is in memory');
     await page.reload();
-    await expect(page.getByText(/Mock lưu trong bộ nhớ; tải lại toàn bộ trang sẽ mất phiên/)).toBeVisible();
+    await login(page);
+    await page.goto('/mapping');
+    await expect.poll(() => page.evaluate(() =>
+      window.__STAGE6_TEST_CONTROLS__.getActiveMappingSession()))
+      .toEqual({ session: null });
+    await expect(page.getByTestId('mapping-start-button')).toBeVisible();
     await expect(page.getByText(/backend.*recovery/i)).toHaveCount(0);
   });
 });

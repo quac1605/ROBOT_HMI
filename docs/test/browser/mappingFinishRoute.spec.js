@@ -42,7 +42,8 @@ test('accepted finish response is reconciled after Mapping route unmounts', asyn
   expect(await page.evaluate(() => window.finishCalls)).toHaveLength(1);
 
   await page.getByRole('tab', { name: 'Tạo bản đồ', exact: true }).click();
-  await expect(page.getByText('Bản đồ đã lưu', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('mapping-start-button')).toBeVisible();
+  await expect(page.getByTestId('map2d-raster')).toBeVisible();
 });
 
 test('uncertain finish after route change replays the original request ID', async ({ page }) => {

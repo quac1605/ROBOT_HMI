@@ -81,13 +81,14 @@ test('combine-total: Mapping session and Navigation map changes keep moving WHEP
 
   await page.getByLabel('Tên bản đồ', { exact: true }).fill('WHEP mapping session');
   await page.getByTestId('mapping-start-button').click();
-  await expect(page.getByText('Đang quét SLAM (Live)')).toBeVisible();
+  await expect(page.getByTestId('mapping-finish-button')).toBeEnabled();
   // Chính trạng thái đang mapping từng làm nhánh cũ hiện joystick trở lại.
   await expect(page.getByTestId('mapping-joystick')).toHaveCount(0);
   await expect(page.getByTestId('navigation-joystick')).toHaveCount(0);
   await expect(page.getByTestId('acquire-control')).toHaveCount(0);
   await page.getByTestId('mapping-finish-button').click();
-  await expect(page.getByText('Bản đồ đã lưu', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('mapping-start-button')).toBeVisible();
+  await expect(page.getByTestId('map2d-raster')).toBeVisible();
   await expect(page.getByTestId('mapping-joystick')).toHaveCount(0);
   expect(await front.evaluate(v => v === window.mappingVideo && v.srcObject === window.mappingStream)).toBe(true);
   expect(requests).toEqual({ post: 1, delete: 0 });

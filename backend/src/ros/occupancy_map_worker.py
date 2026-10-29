@@ -22,6 +22,7 @@ MAX_DIMENSION = 8192
 MAX_CELLS = 12_000_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CELL_TO_PALETTE = bytes(i + 1 if i <= 100 else 0 for i in range(256))
+VALID_CELL_BYTES = bytes(range(101)) + b"\xff"
 PALETTE = bytes([176, 190, 197]) + b"".join(
     bytes([round(255 * (1 - value / 100))] * 3) for value in range(101)
 )
@@ -56,7 +57,9 @@ def encode_map(message, skip_revision=None):
         raise ValueError("OccupancyGrid frame_id is missing")
 
     raw = message.data.tobytes()
-    if len(raw) != cells or any(value > 100 and value != 255 for value in set(raw)):
+    # bytes.translate scans in C and returns only invalid values. Building a
+    # Python set of every cell made duplicate /map messages CPU-heavy.
+    if len(raw) != cells or raw.translate(None, VALID_CELL_BYTES):
         raise ValueError("OccupancyGrid data length or cell value is invalid")
 
     position = message.info.origin.position
@@ -74,13 +77,6 @@ def encode_map(message, skip_revision=None):
              "nanosec": message.header.stamp.nanosec}
     map_load_time = {"sec": message.info.map_load_time.sec,
                      "nanosec": message.info.map_load_time.nanosec}
-    counts = {
-        "unknown": raw.count(255),
-        "free": raw.count(0),
-        "occupied": raw.count(100),
-    }
-    counts["other"] = cells - sum(counts.values())
-
     revision_hash = hashlib.sha256(raw)
     # A fresh header stamp alone does not change the visible map. Avoid
     # re-encoding the same large PNG on every periodic OccupancyGrid publish.
@@ -89,6 +85,13 @@ def encode_map(message, skip_revision=None):
     revision = revision_hash.hexdigest()[:32]
     if revision == skip_revision:
         return None
+
+    counts = {
+        "unknown": raw.count(255),
+        "free": raw.count(0),
+        "occupied": raw.count(100),
+    }
+    counts["other"] = cells - sum(counts.values())
 
     # ROS row 0 is at the bottom; PNG row 0 is at the top. Filter 0 keeps
     # occupied cells crisp and lets zlib compress large unknown/free regions.

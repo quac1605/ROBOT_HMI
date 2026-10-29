@@ -287,14 +287,6 @@ export default function Map2D({
     }
   }
 
-  function zoom(factor) {
-    if (drag.current) return;
-    setView((old) => {
-      const center = { x: old.x + old.w / 2, y: old.y + old.h / 2 };
-      return scaleView(old, factor, center, center, geometry.width);
-    });
-  }
-
   function handleFit() {
     releaseCapture(svgRef.current, drag.current?.pointerId);
     for (const pointerId of touchPointers.current.keys()) releaseCapture(svgRef.current, pointerId);

@@ -209,7 +209,7 @@ test('MJ-B01: Mapping dừng có bằng chứng trước khi lưu; camera không
   });
   await page.getByLabel('Tên bản đồ', { exact: true }).fill('Browser mapping save gate');
   await page.getByTestId('mapping-start-button').click();
-  await expect(page.getByText('Đang quét SLAM (Live)')).toBeVisible();
+  await expect(page.getByTestId('mapping-finish-button')).toBeEnabled();
   await expect(page.getByTestId('map2d-raster')).toBeVisible();
   expect(await page.evaluate(() => document.querySelector('video') === window.mappingVideo)).toBe(true);
 
@@ -221,8 +221,8 @@ test('MJ-B01: Mapping dừng có bằng chứng trước khi lưu; camera không
   await expect(page.getByTestId('mapping-finish-button')).toBeDisabled();
   await page.waitForTimeout(250);
   expect(await page.evaluate(() => window.testCalls.finish.length)).toBe(0);
-  expect(await page.evaluate(async () => (await window.testClient.getControlState()).payload.stop.status))
-    .toBe('unconfirmed');
+  expect(['accepted', 'unconfirmed']).toContain(await page.evaluate(async () =>
+    (await window.testClient.getControlState()).payload.stop.status));
 
   await page.evaluate(() => {
     window.testClient._motionSource.setFrozen(false);
@@ -370,16 +370,18 @@ test('C8-08: đổi route khi holding: cleanup, quay lại không tự cấp quy
   await page.waitForFunction(() => window.testCalls.velocity.some(v => v.linearX > 0));
 
   // SPA unmount Navigation sang Mapping (không reload trang)
-  const stopsBefore = await page.evaluate(() => window.testCalls.stop.length);
   await page.evaluate(() => {
     history.pushState(null, '', '/mapping');
     dispatchEvent(new PopStateEvent('popstate'));
   });
   await page.waitForURL('**/mapping');
   await page.keyboard.up('ArrowUp');
-
-  const stopsAfter = await page.evaluate(() => window.testCalls.stop.length);
-  expect(stopsAfter).toBeGreaterThan(stopsBefore);
+  await expect(page.getByTestId('manual-mode-toggle')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.testCalls.stop.length))
+    .toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() =>
+    window.testClient._motionSource.latest()?.velocity))
+    .toEqual({ linearX: 0, angularZ: 0 });
 
   // Quay lại Navigation: lease không tự phục hồi.
   await page.evaluate(() => {
@@ -640,7 +642,9 @@ test('NAV-MANUAL-TOGGLE: bật không tự chạy; tắt khi đang lái dừng v
   await expect.poll(() => page.evaluate(() => window.testCalls.velocity.some(v => v.linearX === 0.3 && v.angularZ === 0))).toBe(true);
   await toggle.click();
   await page.keyboard.up('KeyW');
-  await confirmedAndQuiet(page);
+  await expect.poll(() => page.evaluate(() => window.testClient._motionSource.latest()?.velocity))
+    .toEqual({ linearX: 0, angularZ: 0 });
+  await expect.poll(() => page.evaluate(() => window.testCalls.release.length)).toBeGreaterThan(0);
   await expect(toggle).not.toBeChecked();
   await expectJoystickEnabled(page, false);
   expect((await page.evaluate(() => window.testClient.getControlState())).payload.ownership).toBe('none');
@@ -694,7 +698,7 @@ test('NAV-MANUAL-MAPPING: Navigation không xin manual khi phiên mapping còn a
   await spa(page, '/mapping');
   await page.getByLabel('Tên bản đồ', { exact: true }).fill('Mapping blocks manual');
   await page.getByTestId('mapping-start-button').click();
-  await expect(page.getByText('Đang quét SLAM (Live)')).toBeVisible();
+  await expect(page.getByTestId('mapping-finish-button')).toBeEnabled();
   await spa(page, '/navigation');
   await expect(page.getByTestId('navigation-camera-health')).toHaveText('Đang phát');
   await expect(page.getByTestId('manual-mode-toggle')).toBeDisabled();

@@ -1,6 +1,12 @@
-# React + Vite
+# Frontend Robot HMI
 
-## Chạy mock trên nhánh tích hợp
+## Nguồn dữ liệu vận hành
+
+Ở chế độ `remote`, màn hình live Navigation và Mapping lấy lưới từ ROS 2 `/map` qua backend `/api/ros-map`; vị trí robot đến từ `/odom` qua `robot.state`, được đổi frame bằng TF khi cần vẽ trên bản đồ. Nếu `/map` chưa sẵn sàng, màn hình live hiển thị trạng thái chờ/lỗi thay vì lấy lưới mock thay thế. Bản đồ đã lưu là snapshot lịch sử được chọn riêng. Chế độ `mock` dành cho phát triển và kiểm thử; để vận hành với ROS cần cấu hình `ROS_MAP_ENABLED=true`, `ROSBRIDGE_URL` và các topic tương ứng.
+
+Giới hạn hiện tại: backend `finish_mapping` vẫn lưu lưới do mock adapter tạo, nên bản đồ lịch sử mới lưu trong `remote` chưa bảo đảm là snapshot của `/map`. Xem bằng chứng và hướng xử lý trong `../OPTIMIZATION_BASELINE.md`.
+
+## Chạy mock để phát triển và kiểm thử
 
 Menu ngang có hai trang:
 
@@ -47,14 +53,28 @@ Plugin `tooling/demoAssetsPlugin.mjs` giữ URL `/demo/front.mp4` và `/demo/rea
 
 ## Kiểm tra mã nguồn và build
 
-Chạy từ `frontend`; khi build mock, đặt `VITE_ROBOT_CLIENT=mock` như hướng dẫn ở trên.
+Chạy từ `frontend`. Build yêu cầu `VITE_ROBOT_CLIENT=mock` hoặc `remote`; giá trị thiếu hoặc không hợp lệ làm build thất bại ngay tại bước cấu hình Vite. Chọn cùng chế độ khi chạy dev và bộ test trình duyệt.
+
+Build production tải Login và Mapping trước; khung vận hành cùng Navigation được tải sau khi xác thực/mở màn tương ứng. Mapping được giữ sẵn để thao tác rời Navigation không chờ mạng trước khi dừng lái. Client được chọn bằng nhánh build tĩnh để bundler có thể bỏ các phần không dùng của mode còn lại. Có thể thêm `-- --manifest` vào lệnh build để kiểm các chunk và quan hệ import; số đo trước/sau tối ưu nằm trong `../OPTIMIZATION_BASELINE.md`. Hai video `/demo/*.mp4` vẫn được đóng gói vì backend `CAMERA_MEDIA_MODE=demo` có thể phục vụ chúng ngay cả khi frontend dùng `remote`.
 
 ```bash
 npm run lint -- --max-warnings=0
-npm run build
+node --test test/*.mjs
+VITE_ROBOT_CLIENT=mock npm run build
+VITE_ROBOT_CLIENT=remote npm run build
+VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs
 ```
 
-Các bộ test, cấu hình Playwright và scripts test/benchmark/evidence/verify đã được gỡ khỏi ứng dụng. Nội dung trong `docs/`, bao gồm test và báo cáo lịch sử, được giữ nguyên để tham khảo.
+Các test Node của frontend nằm trong `test/`. Bộ Playwright dùng `playwright.config.js` và các kịch bản trong `../docs/test/browser/`; lệnh trên cần Chromium và quyền mở cổng loopback `127.0.0.1:4173`. Các test tích hợp Node khác nằm trong `../docs/test/`. Kết quả baseline, phép đo sau tối ưu và giới hạn kiểm chứng được ghi trong `../OPTIMIZATION_BASELINE.md`.
+
+Lần kiểm chứng cuối ngày 2026-10-29 trên môi trường cho phép bind loopback: Playwright **69/69** test (gồm hai kịch bản route tải chậm), backend unit **36/36** test và Node trong `docs/test/` **206/206** test đạt.
+
+Test riêng số lời gọi catalog/grid và polling ROS cần Vite mock với test controls. Chạy hai lệnh sau ở hai terminal trong `frontend`:
+
+```bash
+VITE_ROBOT_CLIENT=mock VITE_ENABLE_STAGE6_TEST_CONTROLS=true npm run dev -- --host 127.0.0.1 --port 4173 --strictPort
+node --test test/navigationDataLoading.browser.js
+```
 
 ## Môi trường Ubuntu
 
@@ -69,18 +89,3 @@ npm ci --prefix frontend --include=dev
 cd frontend
 VITE_ROBOT_CLIENT=mock npm run dev
 ```
-
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.

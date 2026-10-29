@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { stableStringify } from '../utils/stableStringify.js';
 import { JobSchema, NavigationJobEventSchema } from '../schemas/job.js';
 import { emptyCursor, gateEvent } from '../utils/navigationEventGate.js';
 import { matchesMap, errorDto } from '../utils/navigationPolicy.js';
@@ -41,7 +42,8 @@ export const useNavigationWorkflowStore = create((set, get) => ({
   setSelectedMap(map) {
     set(state => {
       if (state.selectedMap?.id === map?.id && state.selectedMap?.revision === map?.revision) {
-        return { selectedMap: map };
+        return stableStringify(state.selectedMap) === stableStringify(map)
+          ? state : { selectedMap: map };
       }
       return {
         selectedMap: map, selectionGeneration: state.selectionGeneration + 1,

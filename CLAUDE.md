@@ -15,6 +15,8 @@ Máy dev: Ubuntu 24.04, repo tại `/home/it/Documents/ROBOT_HMI`.
 | `tools/ros-map/` | Luồng bản đồ `/map` (worker `rclpy` đọc trực tiếp qua DDS) |
 | `readme_ros.md` | Tài liệu đầy đủ về topic ROS, kiểu dữ liệu, sơ đồ; mục 0 là nhật ký thay đổi |
 
+Trong chế độ vận hành `remote`, bản đồ live của Navigation/Mapping lấy từ ROS 2 `/map` và vị trí robot lấy từ `/odom`; TF đưa pose về frame bản đồ khi cần. Client `mock` chỉ dùng cho phát triển/kiểm thử, còn bản đồ đã lưu là snapshot lịch sử được chọn riêng. Khi `/map` thiếu, live view chờ hoặc báo lỗi thay vì dùng lưới mock. `ROBOT_ADAPTER=mock` hiện mô phỏng phần điều khiển/quy trình và không thay thế hai nguồn dữ liệu ROS live này. Giới hạn đã xác nhận: `finish_mapping` của backend vẫn lưu grid từ mock adapter, nên map lịch sử mới lưu trong `remote` chưa bảo đảm là dữ liệu ROS; xem `OPTIMIZATION_BASELINE.md`.
+
 ## Git và branch (cập nhật 2026-10-27)
 
 - Remote `origin`: `https://github.com/quac1605/ROBOT_HMI.git`. Branch: `main`, `combine`, `combinev2`, `hihi`, `codex/stage9-ubuntu`, `codex/combine-total`.
@@ -196,11 +198,15 @@ unset PROVISION_ADMIN_USERNAME PROVISION_ADMIN_PASSWORD
 ## Test và lint
 
 ```bash
-cd backend && npm run test:unit                                          # 32 test (2026-10-27), không cần ROS
-cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live    # phát trên topic riêng, không đụng /odom và /cmd_vel thật
-cd frontend && node --test test/*.mjs                                    # 5 test (2026-10-27)
-cd frontend && npm run lint && npm run build
+cd backend && npm run test:unit                                          # không cần ROS, cần quyền bind loopback cho một số test
+cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live    # phát trên /hmi_ros_live_<pid>/..., không phát /cmd_in
+cd frontend && node --test test/*.mjs
+cd frontend && npm run lint -- --max-warnings=0
+cd frontend && VITE_ROBOT_CLIENT=mock npm run build                       # hoặc remote; build thiếu mode sẽ báo lỗi
+cd frontend && VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs
 ```
+
+Baseline và kết quả kiểm chứng các tối ưu bước 0–5 được ghi trong `OPTIMIZATION_BASELINE.md`. Test trình duyệt cần Chromium và quyền mở cổng loopback `127.0.0.1:4173`. Kết quả đã xác minh ngày 2026-10-29 trên môi trường có quyền loopback: backend unit **36/36**, Node trong `docs/test/` **206/206**, Playwright **69/69** test đạt. Các test này không thay phép đo `/map` và `/odom` trên robot thật.
 
 ## Lưu ý
 

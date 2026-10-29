@@ -64,6 +64,14 @@ function assertRequiredMetadata(metadata) {
   }
 }
 
+function assertRequiredAssetRows(assets) {
+  if (assets.length !== REQUIRED_ASSETS.length ||
+      REQUIRED_ASSETS.some(required =>
+        assets.filter(asset => asset.asset_kind === required.kind).length !== 1)) {
+    throw mapError('MAP_ASSETS_INCOMPLETE');
+  }
+}
+
 function assertAssetSourceMatchesGrid(metadata, snapshot) {
   const required = metadata.assets.filter(asset =>
     REQUIRED_ASSETS.some(item => item.kind === asset.type));
@@ -80,6 +88,61 @@ function safeCode(error) {
 
 export function createMapPersistence({ pool, assetStore }) {
   if (!pool || !assetStore) throw new Error('MAP_PERSISTENCE_DEPENDENCIES_REQUIRED');
+
+  async function readVerifiedAssets(assets, retainData = false) {
+    const verifiedData = retainData ? new Map() : null;
+    for (const asset of assets) {
+      try {
+        const data = await assetStore.readAsset(asset.storage_key,
+          { sha256: asset.sha256, byteCount: Number(asset.byte_count) });
+        verifiedData?.set(asset.asset_kind, data);
+      } catch {
+        throw mapError('MAP_ASSET_UNAVAILABLE', 503);
+      }
+    }
+    return verifiedData;
+  }
+
+  // The list endpoint already has the ordered metadata. Verify all of its
+  // revisions with one asset query, while bounding concurrent file reads.
+  async function verifyReadyMaps(metadataList) {
+    if (metadataList.length === 0) return;
+    const result = await pool.query(
+      'SELECT a.map_id,a.revision,a.asset_kind,a.storage_key,a.sha256,a.byte_count, ' +
+      'm.metadata AS verified_metadata ' +
+      'FROM map_assets a ' +
+      'JOIN UNNEST($1::text[], $2::text[]) AS requested(map_id,revision) ' +
+      'ON a.map_id=requested.map_id AND a.revision=requested.revision ' +
+      'JOIN map_revisions m ON m.map_id=a.map_id AND m.revision=a.revision ' +
+      "AND m.status='ready' WHERE a.status='ready'",
+      [metadataList.map(map => map.id), metadataList.map(map => map.revision)]);
+    const byRevision = new Map();
+    const keyOf = (mapId, revision) => JSON.stringify([mapId, revision]);
+    for (const asset of result.rows) {
+      const key = keyOf(asset.map_id, asset.revision);
+      if (!byRevision.has(key)) byRevision.set(key, {
+        metadata: asset.verified_metadata, assets: [],
+      });
+      byRevision.get(key).assets.push(asset);
+    }
+    const assetGroups = metadataList.map(metadata => {
+      const verified = byRevision.get(keyOf(metadata.id, metadata.revision));
+      if (!verified) throw mapError('MAP_ASSETS_INCOMPLETE');
+      assertRequiredMetadata(MapMetadataSchema.parse(verified.metadata));
+      assertRequiredAssetRows(verified.assets);
+      return verified.assets;
+    });
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next < assetGroups.length) {
+        const assets = assetGroups[next++];
+        try { await readVerifiedAssets(assets); }
+        catch (error) { failed = true; throw error; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, assetGroups.length) }, worker));
+  }
 
   async function createMappingSession({ robotId, name }) {
     if (typeof robotId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(robotId) ||
@@ -258,7 +321,7 @@ export function createMapPersistence({ pool, assetStore }) {
     }
   }
 
-  async function getReadyMap(mapId, revision) {
+  async function getReadyMap(mapId, revision, { retainData = false } = {}) {
     const found = await pool.query(
       "SELECT metadata FROM map_revisions WHERE map_id=$1 AND revision=$2 AND status='ready'",
       [mapId, revision]);
@@ -268,30 +331,16 @@ export function createMapPersistence({ pool, assetStore }) {
     const assets = await pool.query(
       "SELECT asset_kind,storage_key,sha256,byte_count FROM map_assets " +
       "WHERE map_id=$1 AND revision=$2 AND status='ready'", [mapId, revision]);
-    if (assets.rowCount !== REQUIRED_ASSETS.length ||
-        REQUIRED_ASSETS.some(required =>
-          assets.rows.filter(asset => asset.asset_kind === required.kind).length !== 1)) {
-      throw mapError('MAP_ASSETS_INCOMPLETE');
-    }
-    for (const asset of assets.rows) {
-      try {
-        await assetStore.readAsset(asset.storage_key,
-          { sha256: asset.sha256, byteCount: Number(asset.byte_count) });
-      } catch {
-        throw mapError('MAP_ASSET_UNAVAILABLE', 503);
-      }
-    }
-    return { metadata, assets: assets.rows };
+    assertRequiredAssetRows(assets.rows);
+    const verifiedData = await readVerifiedAssets(assets.rows, retainData);
+    return retainData
+      ? { metadata, assets: assets.rows, verifiedData }
+      : { metadata, assets: assets.rows };
   }
 
   async function getSavedGrid(mapId, revision) {
-    const { metadata, assets } = await getReadyMap(mapId, revision);
-    const record = assets.find(asset => asset.asset_kind === 'grid_json');
-    let bytes;
-    try {
-      bytes = await assetStore.readAsset(record.storage_key,
-        { sha256: record.sha256, byteCount: Number(record.byte_count) });
-    } catch { throw mapError('MAP_ASSET_UNAVAILABLE', 503); }
+    const { metadata, verifiedData } = await getReadyMap(mapId, revision, { retainData: true });
+    const bytes = verifiedData.get('grid_json');
     const snapshot = parseMapGridSnapshot(JSON.parse(bytes.toString('utf8')));
     assertAssetSourceMatchesGrid(metadata, snapshot);
     if (snapshot.context.kind !== 'saved' || snapshot.context.mapId !== mapId ||
@@ -332,11 +381,11 @@ export function createMapPersistence({ pool, assetStore }) {
   }
 
   async function exportReadyMapBundle(mapId, revision) {
-    const { metadata, assets } = await getReadyMap(mapId, revision);
+    const { metadata, assets, verifiedData } = await getReadyMap(mapId, revision,
+      { retainData: true });
     const files = [];
     for (const asset of assets) {
-      const data = await assetStore.readAsset(asset.storage_key,
-        { sha256: asset.sha256, byteCount: Number(asset.byte_count) });
+      const data = verifiedData.get(asset.asset_kind);
       files.push({ kind: asset.asset_kind, storageKey: asset.storage_key,
         sha256: asset.sha256, byteCount: Number(asset.byte_count),
         dataBase64: data.toString('base64') });
@@ -406,6 +455,6 @@ export function createMapPersistence({ pool, assetStore }) {
 
   return { createMappingSession, acceptFinish, runFinish,
     failAcceptedFinish: markSaveFailed, getJob,
-    getReadyMap, getSavedGrid, reconcile, exportReadyMapBundle,
+    getReadyMap, verifyReadyMaps, getSavedGrid, reconcile, exportReadyMapBundle,
     restoreReadyMapBundle };
 }

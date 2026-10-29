@@ -3,14 +3,16 @@ import { createHttpWsRobotClient } from './httpWsRobotClient.js';
 import { defaultRasterRuntime } from '../utils/rasterRuntime.js';
 import { getActiveRasterDebugStates } from '../utils/occupancyRasterController.js';
 
-const factories = { mock: createMockRobotClient, remote: createHttpWsRobotClient };
 const mode = import.meta.env.VITE_ROBOT_CLIENT;
-if (!Object.hasOwn(factories, mode)) {
+if (mode !== 'mock' && mode !== 'remote') {
   throw new Error('VITE_ROBOT_CLIENT phải là mock hoặc remote');
 }
 
 // Khởi tạo Singleton client dùng chung xuyên suốt app
-export const robotClient = factories[mode]();
+// Nhánh tĩnh cho phép bundler loại các phần không dùng của mode còn lại.
+export const robotClient = mode === 'mock'
+  ? createMockRobotClient()
+  : createHttpWsRobotClient();
 
 const enableStage6Controls =
   import.meta.env.DEV &&
