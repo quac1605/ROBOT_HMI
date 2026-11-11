@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 export const MIGRATION_NAMES = Object.freeze([
   '001_initial_schema.sql',
   '002_persistence_recovery.sql',
+  '003_mapping_stop.sql',
 ]);
 
 export async function loadMigrations() {

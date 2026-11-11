@@ -232,6 +232,7 @@ export function createApp({
                 lifecycle,
                 routeService: robotRuntime.routeService,
                 missionService: robotRuntime.missionService,
+                mappingService: robotRuntime.mappingService,
                 cmdInService: robotRuntime.cmdInService,
             });
             app.use('/api', navigationRouter);
@@ -282,6 +283,7 @@ export function createApp({
             'ADAPTER_CAPABILITY_MISSING', 'ROBOT_RUNTIME_UNAVAILABLE',
             'MAP_NOT_FOUND', 'JOB_NOT_FOUND', 'MISSION_NOT_FOUND', 'ROUTE_NOT_FOUND',
             'CAMERA_NOT_FOUND', 'MAPPING_SESSION_NOT_FINISHABLE', 'MOTION_ADMISSION_BLOCKED',
+            'MAPPING_CONTEXT_MISMATCH', 'MAPPING_PHASE_BLOCKED', 'MAPPING_STOP_UNAVAILABLE',
             'MAP_CONTEXT_MISMATCH', 'MAP_TOO_LARGE', 'INVALID_MAP_DATA',
             'POSE_OUTSIDE_MAP',
             'ACTIVATION_CONTEXT_MISMATCH', 'ACTIVATION_UNCERTAIN',
@@ -289,6 +291,7 @@ export function createApp({
             'MAPPING_GRID_UNAVAILABLE',
             'READY_MAP_IMMUTABLE', 'IDEMPOTENCY_CONFLICT',
             'ORIGINAL_POSITION_REQUIRED', 'ORIGINAL_POSITION_DURING_MISSION',
+            'TARGET_DURING_MISSION',
         ]);
         const code = status === 503 && req.originalUrl.startsWith('/api/auth/') ? 'AUTH_UNAVAILABLE'
             : publicCodes.has(err.code) ? err.code

@@ -29,7 +29,8 @@ Trong chế độ vận hành `remote`, bản đồ live của Navigation/Mappin
 
 | Topic | Chiều | Kiểu | Nội dung | Code |
 |---|---|---|---|---|
-| `/cmd_in` | HMI → robot (backend publish) | `robot_hmi_msgs/msg/CmdIn` | `{ target: PoseStamped[], mode: 'SLAM'\|'MANUAL'\|'AUTO'\|'STOP', joystick: { v_m, v_rad }, original_poss: PoseStamped }` | `packages/contracts/src/cmdIn.js`, `backend/src/services/cmdInService.js`, `backend/src/ros/rosbridgeCmdInPublisher.js` |
+| `/cmd_in` | HMI → robot (backend publish) | `robot_hmi_msgs/msg/CmdIn` | `{ target: PoseStamped[], mode: 'SLAM'\|'MANUAL'\|'AUTO'\|'STOP', joystick: { v_m, v_rad }, original_poss: PoseStamped }` | `packages/contracts/src/cmdIn.js`, `backend/src/services/cmdInService.js`, `backend/src/ros/rosbridgeGateway.js` |
+| `/map_name` | HMI → robot (backend publish) | `std_msgs/msg/String` | `data` là tên map đã nhập; node SLAM hiện chưa subscribe topic này | `backend/src/ros/rosbridgeGateway.js` |
 | `/cmd_vel` | ROS → HMI (backend subscribe) | `geometry_msgs/msg/Twist` | Lệnh vận tốc của node điều khiển (`mpc_controller`), không phải vận tốc đo: `linear.x` (m/s), `angular.z` (rad/s); quá 1500 ms thì giá trị hiển thị về 0 | `backend/config/ros_status.yaml`, `backend/src/services/rosStatusService.js` |
 | `/odom` | robot → HMI | `nav_msgs/msg/Odometry` | x, y, yaw; quyết định `rosConnected` | như trên |
 | `/tf`, `/tf_static` | robot → HMI | `tf2_msgs/msg/TFMessage` | Transform `map ← odom` để tính `mapPose` và vẽ robot lên `/map` | `backend/src/ros/rosTfTransforms.js`, `rosStatusService.js` |

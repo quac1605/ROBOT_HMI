@@ -28,6 +28,7 @@ export function createRosStatusService({
     let pose = null;
     let poseAt = null;
     let poseConnectionEpoch = null;
+    let poseObservationSequence = 0;
     let velocity = null;
     let velocityAt = null;
     let velocityConnectionEpoch = null;
@@ -55,6 +56,7 @@ export function createRosStatusService({
         pose = next;
         poseAt = now();
         poseConnectionEpoch = epoch;
+        poseObservationSequence++;
     });
     client.subscribe(velocitySpec.topic, { type: velocitySpec.type, throttleMs: velocitySpec.throttle_ms }, msg => {
         const epoch = currentConnectionEpoch();
@@ -131,6 +133,7 @@ export function createRosStatusService({
         },
         publish,
         getStatus: () => ({ ...snapshot(), droppedMessages }),
+        getPoseObservationSequence: () => poseObservationSequence,
         dispose() {
             if (timer) clearEvery(timer);
             timer = null;

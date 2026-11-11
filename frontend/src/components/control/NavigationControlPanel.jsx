@@ -200,7 +200,9 @@ export function NavigationControlProvider({ children }) {
   );
 }
 
-export function NavigationControlToolbar({ selectionMode, onSelectMode, canSelectInitial, canSelectGoal, selectionStatus }) {
+export function NavigationControlToolbar({
+  selectionMode, onSelectMode, canSelectInitial, canSelectGoal, initialPoseBlockReason, selectionStatus,
+}) {
   const {
     control, acquiring, manualEnabled, canAcquire, joystickEnabled, blocker,
     intentRef, joystickFocusRef, manualStop, disableManual, actions, reportError,
@@ -254,6 +256,9 @@ export function NavigationControlToolbar({ selectionMode, onSelectMode, canSelec
           </Stack>
         </Stack>
         {selectionStatus && <Typography variant="caption" data-testid="pose-selection-status">{selectionStatus}</Typography>}
+        {initialPoseBlockReason && <Alert severity="warning" data-testid="initial-pose-blocker">
+          {initialPoseBlockReason}
+        </Alert>}
         {blocker && (!manualEnabled || !joystickEnabled) &&
           <Alert severity="info" data-testid="manual-blocker">{blocker}</Alert>}
         {control.lease && !fixedSpeedFits(control.lease) &&

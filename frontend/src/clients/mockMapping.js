@@ -1,5 +1,6 @@
 import {
   StartMappingRequestSchema,
+  StopMappingRequestSchema,
   FinishMappingRequestSchema,
   JobSchema,
 } from '../schemas/mapping.js';
@@ -16,6 +17,7 @@ export function createMockMappingService({
   mapGridService,
   mapRepository,
   onMappingStarted = null,
+  onStopRequested = null,
   mappingDriveGate,
   assertMappingFinishSafe,
   motionGate,
@@ -200,7 +202,7 @@ export function createMockMappingService({
           robotState.rosConnected !== true) {
         throw appError('MAPPING_START_BLOCKED', 'Robot chưa đủ điều kiện bắt đầu mapping.');
       }
-      const startTicket = motionGate.enter();
+      const startTicket = motionGate.enterMappingStart();
 
       // 4. Staging memory creation
       const mappingSessionId = `sess-${Math.random().toString(36).substring(2, 9)}`;
@@ -238,7 +240,7 @@ export function createMockMappingService({
         async (capturedEpoch) => {
           if (disposed || capturedEpoch !== operationEpoch) return;
           if (activeSession && activeSession.mappingSessionId === mappingSessionId) {
-            motionGate.assert(startTicket);
+            motionGate.assertMappingStart(startTicket);
             const beforeStart = sharedRobotState.getSnapshot();
             if (beforeStart.mode !== 'idle' || beforeStart.activeMappingSessionId !== mappingSessionId ||
                 beforeStart.activeMissionId !== null || beforeStart.rosConnected !== true) {
@@ -284,6 +286,54 @@ export function createMockMappingService({
       );
 
       return structuredClone(resp);
+    },
+
+    async stopMapping(request, principalId = 'default-user') {
+      if (disposed) throw appError('SERVICE_DISPOSED', 'Mapping service đã bị hủy');
+      const { mappingSessionId, requestId } = StopMappingRequestSchema.parse(request);
+      const payload = { mappingSessionId, requestId };
+      const { canonical, response: cachedResponse } = lookupReplay(
+        principalId, requestId, 'stop_mapping', payload
+      );
+      if (cachedResponse) return cachedResponse;
+      if (!activeSession || activeSession.mappingSessionId !== mappingSessionId) {
+        throw appError('SESSION_NOT_FOUND', 'Phiên mapping không còn hoạt động');
+      }
+      if (activeSession.status === 'finishing') {
+        throw appError('FINISH_ALREADY_IN_PROGRESS', 'Phiên mapping đang được lưu');
+      }
+
+      // Stop control admission and write zero velocity before releasing the
+      // mapping gate. This accepts without waiting for odometry confirmation.
+      await onStopRequested?.({ mappingSessionId, requestId });
+      if (!activeSession || activeSession.mappingSessionId !== mappingSessionId) {
+        throw appError('SESSION_NOT_FOUND', 'Phiên mapping không còn hoạt động');
+      }
+
+      // This operation ends the UI session without fabricating a saved map or
+      // waiting for a motion observation. Cancel any pending mock Start worker.
+      cancelTimers();
+      mappingDriveGate.clearSession(mappingSessionId);
+      mapGridService.removeLiveSession(mappingSessionId);
+      for (const job of jobs.values()) {
+        if (job.type === 'start_mapping' && job.status === 'accepted') {
+          job.status = 'failed';
+          job.error = { code: 'START_SUPERSEDED', message: 'Phiên mapping đã được dừng' };
+          emitJob(job);
+        }
+      }
+      activeSession = null;
+      sharedRobotState.update({
+        mode: 'idle',
+        activeMappingSessionId: null,
+        activeMap: null,
+        pose: null,
+        poseSourceUpdateAgeMs: null,
+        velocity: { linearX: 0, angularZ: 0 },
+      });
+      const response = { mappingSessionId, status: 'stopped', stopDelivery: 'sent' };
+      recordIdempotency(principalId, requestId, 'stop_mapping', canonical, response);
+      return structuredClone(response);
     },
 
     async finishMapping(request, principalId = 'default-user') {

@@ -16,8 +16,10 @@ import { useNavigationWorkflowStore } from '../state/navigationWorkflowStore.js'
 import { useMappingWorkflowStore } from '../state/mappingWorkflowStore.js';
 import { useControlStore } from '../state/controlStore.js';
 import { useMissionStore } from '../state/missionStore.js';
+import { useRobotStore } from '../stores/robotStore.js';
 
 const keyOf = map => JSON.stringify([map.id, map.revision]);
+const MAPPING_BLOCK_REASON = 'Đang có phiên SLAM. Hãy Dừng phiên mapping trước khi chuyển sang AUTO.';
 export default function NavigationPage() {
   const client = useRobotClient();
   const [maps, setMaps] = useState([]);
@@ -31,15 +33,27 @@ export default function NavigationPage() {
   const [originalPosition, setOriginalPosition] = useState(undefined);
   const [poseBusy, setPoseBusy] = useState(false);
   const poseLock = useRef(false);
+  const selectionIntent = useRef(0);
   const catalogRevision = useMappingWorkflowStore(state => state.catalogRefreshRevision);
+  const mappingSession = useMappingWorkflowStore(state => state.session);
   const selectedMap = useNavigationWorkflowStore(state => state.selectedMap);
   const activeMissionId = useMissionStore(state => state.activeMissionId);
+  const robotSnapshot = useRobotStore(state => state.snapshot);
   const supportsRosMap = typeof client.getRosMap === 'function';
   const showRosSource = mapSource === 'ros';
   const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap(showRosSource);
   const savedMapKey = selectedMap && maps.some(map => keyOf(map) === keyOf(selectedMap))
     ? keyOf(selectedMap) : '';
   const showSavedMap = !showRosSource && Boolean(selectedMap) && !loading;
+  const mappingActive = Boolean(mappingSession || robotSnapshot?.activeMappingSessionId ||
+    robotSnapshot?.mode === 'mapping');
+  const initialPoseBlockReason = mappingActive ? MAPPING_BLOCK_REASON : '';
+
+  function mappingActiveNow() {
+    const snapshot = useRobotStore.getState().snapshot;
+    return Boolean(useMappingWorkflowStore.getState().session || snapshot?.activeMappingSessionId ||
+      snapshot?.mode === 'mapping');
+  }
 
   useEffect(() => {
     let active = true;
@@ -51,7 +65,55 @@ export default function NavigationPage() {
     return () => { active = false; };
   }, [client]);
 
+  async function selectPoseMode(mode) {
+    if (mode !== 'initial') {
+      selectionIntent.current += 1;
+      if (mode === 'goal' && mappingActiveNow()) {
+        setSelectionMode(null);
+        setSelectionStatus(MAPPING_BLOCK_REASON);
+        return;
+      }
+      setSelectionMode(mode);
+      setSelectionStatus(mode === 'goal'
+        ? 'Nhấn vào điểm đích trên bản đồ rồi kéo theo hướng robot cần quay.' : '');
+      return;
+    }
+    if (poseLock.current || originalPosition === undefined || activeMissionId ||
+        useControlStore.getState().lease || useControlStore.getState().phase === 'acquiring') return;
+    if (mappingActiveNow()) {
+      setSelectionStatus(MAPPING_BLOCK_REASON);
+      return;
+    }
+    const intent = ++selectionIntent.current;
+    poseLock.current = true;
+    setPoseBusy(true);
+    try {
+      const result = await client.beginAutoPoseSelection();
+      if (intent !== selectionIntent.current) return;
+      setOriginalPosition(result.originalPosition);
+      useNavigationWorkflowStore.getState().clearDraft();
+      setSelectionMode('initial');
+      setSelectionStatus(showRosSource && !rosMapModel
+        ? 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Chọn vị trí hiện tại ngay khi ROS /map xuất hiện.'
+        : 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Hãy chọn vị trí hiện tại trên bản đồ ngay.');
+    } catch (cause) {
+      if (intent !== selectionIntent.current) return;
+      setSelectionMode(null);
+      setSelectionStatus(cause.code === 'NOT_FOUND' || cause.message === 'NOT_FOUND'
+        ? 'Backend chưa có API chuyển AUTO (404). Hãy khởi động lại backend bằng mã mới sau khi robot an toàn.'
+        : `Không chuyển được sang AUTO: ${cause.message}`);
+    } finally {
+      poseLock.current = false;
+      setPoseBusy(false);
+    }
+  }
+
   async function selectInitialPose(pose) {
+    if (mappingActiveNow()) {
+      setSelectionMode(null);
+      setSelectionStatus(MAPPING_BLOCK_REASON);
+      return;
+    }
     if (poseLock.current || originalPosition === undefined || activeMissionId ||
         useControlStore.getState().lease || useControlStore.getState().phase === 'acquiring') return;
     poseLock.current = true;
@@ -70,6 +132,11 @@ export default function NavigationPage() {
   }
 
   async function selectGoalPose(goal) {
+    if (mappingActiveNow()) {
+      setSelectionMode(null);
+      setSelectionStatus(MAPPING_BLOCK_REASON);
+      return;
+    }
     if (poseLock.current || activeMissionId || useControlStore.getState().lease) return;
     poseLock.current = true;
     setPoseBusy(true);
@@ -113,12 +180,14 @@ export default function NavigationPage() {
             onOpen={() => setRefresh(value => value + 1)}
             onChange={event => {
               if (event.target.value === 'ros') {
+                selectionIntent.current += 1;
                 setSelectionMode(null);
                 setMapSource('ros');
                 return;
               }
               const selected = maps.find(map => keyOf(map) === event.target.value);
               if (selected) {
+                selectionIntent.current += 1;
                 setSelectionMode(null);
                 setMapSource('saved');
                 useNavigationWorkflowStore.getState().setSelectedMap(selected);
@@ -142,16 +211,12 @@ export default function NavigationPage() {
             <Grid size={{ xs: 12, md: 8 }}>
               <Stack spacing={1.5}>
                 <NavigationControlToolbar selectionMode={selectionMode}
-                  onSelectMode={mode => {
-                    setSelectionMode(mode);
-                    setSelectionStatus(mode === 'initial'
-                      ? 'Nhấn vào vị trí robot trên bản đồ rồi kéo theo hướng robot đang quay.'
-                      : mode === 'goal'
-                        ? 'Nhấn vào điểm đích trên bản đồ rồi kéo theo hướng robot cần quay.' : '');
-                  }}
+                  onSelectMode={selectPoseMode}
                   canSelectInitial={!poseBusy && originalPosition !== undefined && !activeMissionId &&
+                    !mappingActive && (showRosSource || showSavedMap)}
+                  canSelectGoal={!poseBusy && !activeMissionId && !mappingActive &&
                     (showRosSource ? Boolean(rosMapModel) : showSavedMap)}
-                  canSelectGoal={!poseBusy && !activeMissionId && (showRosSource ? Boolean(rosMapModel) : showSavedMap)}
+                  initialPoseBlockReason={initialPoseBlockReason}
                   selectionStatus={selectionStatus} />
                 {showRosSource
                   ? rosMapModel
@@ -164,7 +229,7 @@ export default function NavigationPage() {
                   : showSavedMap
                     ? <NavigationWorkspace currentMap={selectedMap} selectionMode={selectionMode}
                       initialPosition={originalPosition}
-                      onSelectMode={setSelectionMode} onInitialPoseSelect={selectInitialPose}
+                      onSelectMode={mode => { selectionIntent.current += 1; setSelectionMode(mode); }} onInitialPoseSelect={selectInitialPose}
                       onGoalSelected={selectGoalPose} />
                     : loading ? <CircularProgress /> : <Typography>Không có bản đồ sẵn sàng.</Typography>}
                 {showRosSource && <Alert severity="info">

@@ -150,7 +150,7 @@ Backend
   controlAuthority / missionService   kiểm tra quyền lái, token, giới hạn vận tốc
             │ ghi lệnh đã được chấp nhận
             ▼
-  mockRosAdapter ── onMotionCommand ──► cmdInService ──► rosbridgeCmdInPublisher
+  mockRosAdapter ── onMotionCommand ──► cmdInService ──► rosbridgeGateway
   controlAuthority ── onStopRequested ──────▲   (chọn mode,        │ toRosCmdIn → robot_hmi_msgs/msg/CmdIn
   controlAuthority ── onControlClaimed ─────┤    dựng gói)         │ rosbridgeClient (dùng chung)
   sharedRobotState ── onRobotState ─────────┘                      ▼
@@ -295,16 +295,20 @@ Người dùng không chọn `mode` trực tiếp. Backend suy ra `mode` từ đ
 | Lái bằng joystick/W/A/S/D | `teleop.velocity` qua `/ws` | `MANUAL` hoặc `SLAM` | `[]` | Vận tốc đang giữ |
 | Nhả joystick/phím | Stop an toàn với `keepMode: true` | giữ mode | giữ target | `(0; 0)` |
 | Tắt switch manual | `POST /api/control/release` | `AUTO` | `[]` | `(0; 0)` |
-| Chọn điểm hiện tại | `PUT /api/navigation/original-position` | `AUTO` | giữ target | `(0; 0)` |
+| Bấm **Chọn điểm hiện tại** | `POST /api/navigation/original-position/prepare` | `AUTO` | `[]` | `(0; 0)` |
+| Chọn pose trên bản đồ | `PUT /api/navigation/original-position` | `AUTO` | `[]` sau bước chuẩn bị | `(0; 0)` |
 | Chọn điểm đích | `PUT /api/navigation/target` | `AUTO` | PoseStamped đã chọn | `(0; 0)` |
 | Bắt đầu mission | `POST /api/missions` | `AUTO` | Các waypoint dạng PoseStamped | `(0; 0)` |
-| Dừng/lưu mapping, Yêu cầu dừng, hủy mission | Stop hoặc cancel | `STOP` | `[]` | `(0; 0)` |
+| Dừng phiên mapping | `POST /api/mapping/stop` | `STOP` | `[]` | `(0; 0)` |
+| Yêu cầu dừng, hủy mission | Stop hoặc cancel | `STOP` | `[]` | `(0; 0)` |
 
 Quy tắc chuyển `mode`: lựa chọn của người dùng đổi mode; kết nối rosbridge mới đưa `/cmd_in` về `STOP`. Nhả joystick giữ mode hiện tại với joystick `(0; 0)`. Tiến độ mission mô phỏng không đổi `/cmd_in` vì không phải phản hồi của robot thật.
 
-- Giao diện cho nhập/chọn lại vị trí ước lượng trước mission; `PUT /api/navigation/original-position` nhận `{ "original_poss": { "x": ..., "y": ..., "theta": ... } }` (theta rad), backend chuyển sang `PoseStamped` và phát ngay. Chưa nhập thì `POST /api/missions` trả `409 ORIGINAL_POSITION_REQUIRED`.
+- Bấm **Chọn điểm hiện tại** gửi ngay `AUTO` với `target=[]`, vận tốc 0 và `original_poss` trống; backend xóa đích/pose cũ. Bước khởi động này chỉ cần rosbridge, không chờ `/odom` hoặc `/map`. Khi người dùng chọn pose trên bản đồ, `PUT /api/navigation/original-position` nhận `{ "original_poss": { "x": ..., "y": ..., "theta": ... } }` (theta rad), backend chuyển sang `PoseStamped` và phát thêm gói `AUTO`. Nếu chưa có `/odom`, lần cập nhật này chỉ được phép sau bước chuẩn bị thành công. Phiên SLAM hoặc mission đang active sẽ chặn cả hai bước. Chưa nhập pose thì `POST /api/missions` trả `409 ORIGINAL_POSITION_REQUIRED`.
+- Trên robot hiện tại, gói `AUTO` đầu tiên bắt đầu localization ngay. Nếu chưa có pose mới và HMI không gửi `/map_name` cho AUTO, robot có thể dùng pose đã nhớ hoặc vị trí xuất phát của bản đồ gần nhất cho tới khi người dùng chọn pose. HMI chỉ xác nhận đã gửi tới rosbridge, chưa có ACK robot đã định vị thành công.
 - Lệnh vận tốc 0 giữ mode hiện tại. Trả quyền manual bằng switch thì backend chuyển `AUTO` sau khi ghi vận tốc 0. Hết hạn quyền lái ngoài ý định của người dùng giữ mode cùng vận tốc 0.
-- Kết thúc mapping chuyển `STOP`. Kết thúc mission bình thường giữ `AUTO` với joystick 0; hủy mission chuyển `STOP`.
+- Bấm **Dừng** ở Mapping gửi `STOP` và đóng phiên HMI ngay cả khi chưa có `/odom` xác nhận. Sau đó có thể nhập tên và yêu cầu SLAM mới. Kết quả `stopDelivery=sent` chỉ cho biết gói được gửi tới rosbridge, chưa xác nhận robot đã dừng hoặc lưu map; `unavailable` nghĩa là đường gửi lệnh chưa sẵn sàng. Trên robot hiện tại, STOP có thể mất 10–20 giây để lưu; không có ID phiên/ACK nên `/odom` và `/map` không thể chứng minh phiên mới đã thay phiên cũ. Chế độ lái vẫn bị khóa cho tới khi có phản hồi dừng hợp lệ.
+- Kết thúc mission bình thường giữ `AUTO` với joystick 0; hủy mission chuyển `STOP`.
 - `POST /api/control/stop` thiếu `keepMode` (hoặc `false`) luôn là người dùng chọn dừng → `stop`. Frontend chỉ gửi `keepMode: true` khi lý do dừng không phải nút dừng/phím Space (`stopOptionsForReason` trong `frontend/src/utils/controlStopAction.js`).
 - Từ lúc backend khởi động tới lệnh điều khiển đầu tiên, không có gói nào được phát.
 
@@ -578,7 +582,7 @@ if __name__ == '__main__':
 | `backend/src/ros/occupancy_map_worker.py`, `backend/src/ros/rosMapService.js` | Subscribe `/map` qua DDS, tạo ảnh PNG và metadata có frame bản đồ hiện tại. |
 | `frontend/src/components/navigation/RosNavigationWorkspace.jsx`, `frontend/src/utils/rosMapPose.js` | Chọn pose đúng frame, kiểm độ mới/phạm vi lưới và hiển thị marker/hướng trên bản đồ ROS. |
 | `backend/src/services/cmdInService.js` | Chọn `mode` và dựng gói `/cmd_in`. |
-| `backend/src/ros/rosbridgeCmdInPublisher.js` | Advertise `/cmd_in`, phát gói qua client dùng chung, gửi `STOP` với target rỗng mỗi khi mở kết nối. |
+| `backend/src/ros/rosbridgeGateway.js` | Một điểm kết nối cho `/cmd_in`, `/map_name` và các topic trạng thái; gửi `STOP` với target rỗng mỗi khi rosbridge nối lại. |
 | `backend/src/ros/mockRosAdapter.js` | Hook `onMotionCommand({ origin, velocity, poses? })` sau mỗi lệnh đã ghi. |
 | `packages/control-domain/src/controlAuthority.js` | Hook `onStopRequested()` ở đầu mỗi lần dừng. |
 | `backend/src/runtime.js` | Tạo một client rosbridge khi có `ROSBRIDGE_URL`, nối các phần trên với nhau. |

@@ -107,6 +107,13 @@ export const API_MANIFEST = Object.freeze({
     successStatus: 200,
     description: 'Bắt đầu quét bản đồ mới, nhận jobId và mappingSessionId.',
   }),
+  stopMapping: Object.freeze({
+    type: 'http',
+    method: 'POST',
+    path: '/api/mapping/stop',
+    successStatus: 200,
+    description: 'Gửi STOP và đóng phiên mapping trên HMI; không tạo bản đồ đã lưu.',
+  }),
   finishMapping: Object.freeze({
     type: 'http',
     method: 'POST',
@@ -193,6 +200,13 @@ export const API_MANIFEST = Object.freeze({
     path: '/api/navigation/original-position',
     successStatus: 200,
     description: 'Vị trí ban đầu của robot (x, y, theta rad) dùng cho mode auto; null khi chưa nhập.',
+  }),
+  prepareOriginalPosition: Object.freeze({
+    type: 'http',
+    method: 'POST',
+    path: '/api/navigation/original-position/prepare',
+    successStatus: 200,
+    description: 'Chuyển sang AUTO qua /cmd_in với target và original_poss trống để chọn vị trí mới; chỉ cần rosbridge, chưa cần /odom.',
   }),
   setOriginalPosition: Object.freeze({
     type: 'http',

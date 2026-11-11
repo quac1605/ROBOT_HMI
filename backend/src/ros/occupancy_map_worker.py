@@ -137,6 +137,9 @@ def main():
             missing_checks = 0
             result = encode_map(message, skip_revision=last_revision)
             if result is None:
+                # Keep the backend's arrival counter current without re-encoding
+                # or retransmitting an unchanged OccupancyGrid PNG.
+                print('{"type":"map_observed"}', flush=True)
                 return
             print(json.dumps(result, separators=(",", ":")), flush=True)
             last_revision = result["revision"]

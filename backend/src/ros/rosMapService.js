@@ -58,6 +58,7 @@ export function createRosMapService({
     let started = false;
     let status = enabled ? 'waiting' : 'disabled';
     let latest = null;
+    let observationSequence = 0;
     const images = new Map();
     let cacheBytes = 0;
 
@@ -117,8 +118,13 @@ export function createRosMapService({
                     logger?.warn('ROS /map publisher unavailable');
                     return;
                 }
+                if (value?.type === 'map_observed') {
+                    if (latest) observationSequence++;
+                    return;
+                }
                 const next = parseWorkerMap(value);
                 latest = next;
+                observationSequence++;
                 retainImage(next.metadata.revision, next.image);
                 status = 'ready';
                 logger?.info({ revision: latest.metadata.revision,
@@ -158,6 +164,7 @@ export function createRosMapService({
         getMetadata() {
             return latest ? structuredClone(latest.metadata) : { status };
         },
+        getObservationSequence() { return observationSequence; },
         getImage(revision) {
             return images.get(revision) ?? null;
         },

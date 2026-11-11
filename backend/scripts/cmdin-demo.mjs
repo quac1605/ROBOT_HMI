@@ -11,7 +11,7 @@ import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MANUAL_DRIVE_SPEED } from '@robot-hmi/control-domain/controlPolicy';
 import { createCmdInService } from '../src/services/cmdInService.js';
-import { createRosbridgeCmdInPublisher } from '../src/ros/rosbridgeCmdInPublisher.js';
+import { createRosbridgeCommandGateway } from '../src/ros/rosbridgeGateway.js';
 import { createRosbridgeClient } from '../src/ros/rosbridgeClient.js';
 
 if (process.env.HMI_CMDIN_DEMO_ACK !== 'isolated-test-robot') {
@@ -24,10 +24,10 @@ const v = MANUAL_DRIVE_SPEED.linearX;
 const w = MANUAL_DRIVE_SPEED.angularZ;
 
 const client = createRosbridgeClient({ url, reconnectMs: 1000 });
-const publisher = createRosbridgeCmdInPublisher({ client });
+const publisher = createRosbridgeCommandGateway({ client });
 // Chỉ chạy trên ROS domain thử nghiệm cô lập: script bỏ qua trạng thái an toàn robot thật.
 const service = createCmdInService({
-    publishers: [publisher], logger: console,
+    publishers: [{ publish: message => publisher.publishCmdIn(message) }], logger: console,
     getSafetyState: () => ({ physicalEstopActive: false, motionInhibited: false, rosConnected: true }),
 });
 client.start();
@@ -73,4 +73,5 @@ for (const [label, run] of steps) {
     await delay(1000);
 }
 service.dispose();
+publisher.dispose();
 client.dispose();

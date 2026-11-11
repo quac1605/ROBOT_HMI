@@ -11,7 +11,8 @@ import { createMockMissionService } from './mockMissions.js';
 import { RobotStateSchema } from '../schemas/robotState.js';
 import {
   ListMapsResponseSchema, GetMapResponseSchema, GetActiveMappingSessionResponseSchema,
-  StartMappingResponseSchema, FinishMappingResponseSchema, JobSchema
+  StartMappingResponseSchema, StopMappingResponseSchema,
+  FinishMappingResponseSchema, JobSchema,
 } from '../schemas/mapping.js';
 import {
   AcquireControlRequestSchema, AcquireControlResponseSchema,
@@ -128,6 +129,12 @@ export function createMockRobotClient() {
   const mappingService = createMockMappingService({
     sharedRobotState, mapGridService, mapRepository,
     onMappingStarted: ({ mappingSessionId }) => telemetry.beginMappingSession(mappingSessionId),
+    onStopRequested: async ({ requestId }) => {
+      await controlService.requestStop({ requestId }, controlSessionId);
+      if (!controlService.allowMappingRestartAfterStop(requestId)) {
+        throw navigationError('MOTION_ADMISSION_BLOCKED', 'Không thể mở quyền bắt đầu SLAM mới.');
+      }
+    },
     mappingDriveGate,
     assertMappingFinishSafe: id => controlService.assertMappingFinishSafe(id),
     motionGate,
@@ -276,6 +283,7 @@ export function createMockRobotClient() {
       return validatedCall(GetActiveMappingSessionResponseSchema, () => mappingService.getActiveMappingSession());
     },
     startMapping(args) { return validatedCall(StartMappingResponseSchema, principal => mappingService.startMapping(args, principal)); },
+    stopMapping(args) { return validatedCall(StopMappingResponseSchema, principal => mappingService.stopMapping(args, principal)); },
     finishMapping(args) { return validatedCall(FinishMappingResponseSchema, principal => mappingService.finishMapping(args, principal)); },
     subscribeJobs(listener) {
       return register(active => {
@@ -301,8 +309,23 @@ export function createMockRobotClient() {
     getMission(id) { return validatedCall(GetMissionResponseSchema, () => missionService.getMission(id)); },
     getActiveMission() { return validatedCall(GetActiveMissionResponseSchema, () => missionService.getActiveMission()); },
     cancelMission(args) { return validatedCall(CancelMissionResponseSchema, principal => missionService.cancelMission(args, principal)); },
-    // Mock không phát /cmd_in; giữ ước lượng vị trí cho nhiệm vụ AUTO tiếp theo.
+    // Mock không phát /cmd_in; các guard và trạng thái vị trí theo cùng hợp đồng với backend.
     getOriginalPosition() { return validatedCall(OriginalPositionResponseSchema, () => ({ originalPosition })); },
+    beginAutoPoseSelection() {
+      return validatedCall(OriginalPositionResponseSchema, () => {
+        const state = sharedRobotState.getSnapshot();
+        if (state.activeMappingSessionId || state.mode === 'mapping') {
+          throw navigationError('ORIGINAL_POSITION_DURING_MAPPING', 'Dừng phiên SLAM trước khi chọn vị trí hiện tại.');
+        }
+        if (state.activeMissionId || state.mode === 'navigating') {
+          throw navigationError('ORIGINAL_POSITION_DURING_MISSION', 'Không thể đổi vị trí khi robot đang chạy nhiệm vụ.');
+        }
+        if (!state.rosConnected) throw navigationError('ROS_UNAVAILABLE', 'Chưa kết nối ROS.');
+        if (state.mode !== 'idle') throw navigationError('MODE_NOT_ALLOWED', 'Robot chưa sẵn sàng cho AUTO.');
+        originalPosition = null;
+        return { originalPosition };
+      });
+    },
     setOriginalPosition(args) {
       return validatedCall(OriginalPositionResponseSchema, () => {
         const parsed = OriginalPositionSchema.parse(args);

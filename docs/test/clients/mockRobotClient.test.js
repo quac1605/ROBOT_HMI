@@ -18,6 +18,8 @@ test('mockRobotClient từ chối tất cả API telemetry và mapping trước 
   assert.throws(() => client.subscribeMapGrid({ kind: 'saved', mapId: 'm', mapRevision: 'r' }, () => {}), (err) => err.code === 'UNAUTHENTICATED');
   await assert.rejects(async () => client.getActiveMappingSession(), (err) => err.code === 'UNAUTHENTICATED');
   await assert.rejects(async () => client.startMapping({ name: 'Test' }), (err) => err.code === 'UNAUTHENTICATED');
+  await assert.rejects(async () => client.stopMapping({ mappingSessionId: 's1', requestId: 'stop-1' }),
+    (err) => err.code === 'UNAUTHENTICATED');
   await assert.rejects(async () => client.finishMapping({ mappingSessionId: 's1' }), (err) => err.code === 'UNAUTHENTICATED');
   assert.throws(() => client.subscribeJobs(() => {}), (err) => err.code === 'UNAUTHENTICATED');
   await assert.rejects(async () => client.getJob('job-1'), (err) => err.code === 'UNAUTHENTICATED');
@@ -109,4 +111,27 @@ test('logout hủy phiên mapping chưa lưu; dispose toàn client là idempoten
   client.dispose();
   assert.doesNotThrow(() => client.dispose());
   await assert.rejects(async () => client.getSession(), (err) => err.code === 'CLIENT_DISPOSED');
+});
+
+test('Stop mock ghi vận tốc 0, đóng phiên không cần mẫu đo và replay không dừng phiên mới', async () => {
+  const client = createMockRobotClient();
+  await client.login({ username: 'admin', password: 'demo-only' });
+  client._motionSource.setFrozen(true);
+  const first = await client.startMapping({ name: 'Map đầu', requestId: 'start-first' });
+  client._motionSource.writeCommand({ linearX: 0.2, angularZ: 0 });
+
+  const stopRequest = { mappingSessionId: first.mappingSessionId, requestId: 'stop-first' };
+  const stopped = await client.stopMapping(stopRequest);
+  assert.deepEqual(stopped, {
+    mappingSessionId: first.mappingSessionId, status: 'stopped', stopDelivery: 'sent',
+  });
+  assert.deepEqual(client._motionSource.getCommand().velocity, { linearX: 0, angularZ: 0 });
+  assert.equal((await client.getActiveMappingSession()).session, null);
+
+  const second = await client.startMapping({ name: 'Map mới', requestId: 'start-second' });
+  assert.notEqual(second.mappingSessionId, first.mappingSessionId);
+  assert.deepEqual(await client.stopMapping(stopRequest), stopped);
+  assert.equal((await client.getActiveMappingSession()).session.mappingSessionId,
+    second.mappingSessionId);
+  client.dispose();
 });

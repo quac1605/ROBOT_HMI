@@ -6,6 +6,7 @@
 import { Router } from 'express';
 import {
     StartMappingRequestSchema,
+    StopMappingRequestSchema,
     FinishMappingRequestSchema,
     GetActiveMappingSessionResponseSchema,
 } from '@robot-hmi/contracts/mapping';
@@ -26,7 +27,7 @@ function mapRouterError(err) {
         'MAPPING_PHASE_BLOCKED', 'MAPPING_CONTEXT_MISMATCH',
         'MODE_NOT_ALLOWED', 'ROS_UNAVAILABLE',
     ]);
-    const status503Codes = new Set(['MAP_ASSET_UNAVAILABLE']);
+    const status503Codes = new Set(['MAP_ASSET_UNAVAILABLE', 'MAPPING_STOP_UNAVAILABLE']);
     const status400Codes = new Set(['INVALID_MAP_ID', 'INVALID_MAP_CONTEXT', 'MAP_TOO_LARGE', 'INVALID_MAP_DATA', 'INVALID_OPERATION_PAYLOAD']);
 
     if (status404Codes.has(err.code)) err.status = 404;
@@ -57,6 +58,18 @@ export function createMappingRouter({ lifecycle, mappingService, jobService, map
             const dto = StartMappingRequestSchema.parse(req.body);
             const user = req.user.username;
             const result = await mappingService.startMapping(dto, user,
+                () => lifecycle.assertRequestSessionCurrent(req));
+            res.status(200).json(result);
+        } catch (err) {
+            next(mapRouterError(err));
+        }
+    });
+
+    // POST /api/mapping/stop: close the UI session after dispatching STOP.
+    router.post('/mapping/stop', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
+        try {
+            const dto = StopMappingRequestSchema.parse(req.body);
+            const result = await mappingService.stopMapping(dto, req.user.username,
                 () => lifecycle.assertRequestSessionCurrent(req));
             res.status(200).json(result);
         } catch (err) {

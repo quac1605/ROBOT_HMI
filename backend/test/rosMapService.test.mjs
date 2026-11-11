@@ -30,10 +30,15 @@ test('keeps recent /map images across metadata/image races and clears them when 
 
     const first = 'a'.repeat(32);
     const second = 'b'.repeat(32);
+    assert.equal(service.getObservationSequence(), 0);
     child.stdout.write(workerMessage(first));
     assert.equal(service.getMetadata().revision, first);
+    assert.equal(service.getObservationSequence(), 1);
+    child.stdout.write('{"type":"map_observed"}\n');
+    assert.equal(service.getObservationSequence(), 2);
     child.stdout.write(workerMessage(second));
     assert.equal(service.getMetadata().revision, second);
+    assert.equal(service.getObservationSequence(), 3);
     assert.ok(service.getImage(first));
     assert.ok(service.getImage(second));
 

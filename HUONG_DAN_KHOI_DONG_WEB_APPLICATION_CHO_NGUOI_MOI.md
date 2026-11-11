@@ -317,7 +317,9 @@ mkdir -p /home/vistar/.local/share/robot-hmi/dev
 ```
 
 Chạy migration khi tạo database dev mới **hoặc sau khi cập nhật code có file
-migration mới**. Trước khi chạy, xác nhận `DATABASE_URL` trỏ đúng database dev;
+migration mới**. Bản cập nhật nút Dừng cần migration
+`003_mapping_stop.sql`; nếu bỏ qua, database sẽ từ chối trạng thái `stopped`.
+Trước khi chạy, xác nhận `DATABASE_URL` trỏ đúng database dev;
 chạy từ cwd `backend`:
 
 ```bash
@@ -528,6 +530,12 @@ backend nhận `PUT /api/navigation/original-position` hoặc
 `header.frame_id = map`, vị trí mét và hướng quaternion. Khi chưa chọn vị trí
 ban đầu, `original_poss.header.stamp = 0`. Các mode khác `AUTO` gửi `target=[]`.
 Dừng mapping, yêu cầu dừng hoặc hủy mission phát `STOP` với vận tốc 0.
+Ở trang Mapping, **Dừng** đóng phiên HMI mà không chờ `/odom` xác nhận. Có thể
+nhập tên mới và bấm **Bắt đầu** tiếp; lệnh Start vẫn cần rosbridge kết nối.
+Trạng thái “đã gửi STOP” chỉ là xác nhận đường gửi tới rosbridge, không phải
+ACK của listener robot. Robot hiện có thể cần 10–20 giây để lưu phiên trước;
+`/map_name` chưa được robot sử dụng. Không coi việc UI trở về Bắt đầu là bằng
+chứng robot đã dừng hoặc đã lưu bản đồ. Nút Dừng không tạo map đã lưu trong HMI.
 
 Hai API chọn điểm chỉ chấp nhận khi rosbridge kết nối, `/odom` còn mới,
 trạng thái HMI là `idle` và không có phiên mapping/nhiệm vụ đang chạy. Chúng
@@ -631,20 +639,45 @@ listener, kiểm PID/executable phải thuộc `/opt/ros/jazzy/lib/rosbridge_ser
 dùng tiến trình đó nếu nó hoạt động. Nếu cổng trống, mở **Terminal R mới**:
 
 ```bash
-source /opt/ros/jazzy/setup.bash
-source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml \
-  address:=127.0.0.1 port:=9090
+cd /home/vistar/projects/ROBOT_HMI
+bash tools/run_rosbridge.sh
 ```
 
 Kỳ vọng log báo WebSocket server chạy ở cổng `9090`; `ss -lnt | grep :9090`
-phải cho thấy địa chỉ `127.0.0.1:9090`. Dùng cùng `ROS_DOMAIN_ID` và môi
-trường DDS với node phát `/odom`, `/map`, `/tf`, `/cmd_vel` và `/gesture`. Workspace interface
-phải được source để rosbridge nhận kiểu `robot_hmi_msgs/msg/CmdIn` của `/cmd_in`.
-Nếu `source .../ros2_ws/install/setup.bash` báo thiếu file, quay lại build ở
-mục 3.2. Nếu cổng do tiến trình khác chiếm, xác định nó trước khi dừng;
+phải cho thấy địa chỉ `127.0.0.1:9090`. Script source Jazzy và overlay HMI,
+kiểm kiểu `robot_hmi_msgs/msg/CmdIn`, rồi chạy **một** rosbridge cho tất cả
+topic backend dùng: nhận `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static`
+và phát `/cmd_in`, `/map_name` (`std_msgs/msg/String`). Không mở rosbridge riêng
+cho từng topic. Trong `backend/.env`, đặt `ROSBRIDGE_URL=ws://127.0.0.1:9090`.
+Dữ liệu `/map_name` hiện mới được HMI phát; node SLAM robot chưa subscribe
+topic này, nên tên thư mục bản đồ phía robot chưa đổi theo tên người dùng.
+Dùng cùng `ROS_DOMAIN_ID` và môi trường DDS với node robot phát topic. Nếu
+script báo thiếu overlay, quay lại build ở mục 3.2. Nếu cổng do tiến trình
+khác chiếm, xác định nó trước khi dừng;
 không chạy thêm rosbridge để thử chiếm cùng cổng.
-Giữ terminal này mở trong suốt thời gian xem vị trí robot.
+Giữ terminal này mở trong suốt thời gian dùng HMI.
+
+Nếu backend HMI nằm trên máy khác với rosbridge, đặt
+`ROSBRIDGE_BIND_ADDRESS=<IPv4_LAN_CUA_MAY_CHAY_BRIDGE>` và tùy chọn
+`ROSBRIDGE_PORT=<PORT>` trước khi chạy script. Máy backend đặt
+`ROSBRIDGE_URL=ws://<IPv4_LAN_CUA_MAY_CHAY_BRIDGE>:<PORT>`; URL phải trỏ tới
+**cùng một** tiến trình rosbridge đó. Chỉ cho phép máy HMI truy cập cổng
+rosbridge trên mạng robot. ROS domain/DDS của tiến trình bridge phải thấy
+các topic của robot; worker `/map` trên máy backend vẫn dùng ROS 2 trực tiếp.
+
+**Terminal S — listener SLAM trên robot.** Đây là tiến trình nhận lệnh, chạy
+riêng với rosbridge. Bật driver LiDAR/IMU trước, dùng cùng `ROS_DOMAIN_ID`, rồi
+chạy đúng gói SLAM đã cài trên robot:
+
+```bash
+cd /home/vistar/goi_nhom_dien_tu
+python3 run_on_command.py --source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash --khong-hien
+```
+
+Khi listener chưa chạy hoặc chưa subscribe `/cmd_in`, rosbridge vẫn có thể nhận
+lệnh từ HMI nhưng robot không bắt đầu SLAM; trang Mapping sẽ chờ `/odom` và
+`/map` mới rồi báo chưa xác nhận. Không tự gửi lại STOP rồi SLAM, vì STOP có
+thể lưu và kết thúc phiên đang chạy.
 
 ### 5.3. Terminal A — Backend và frontend HTTPS
 
@@ -913,6 +946,7 @@ lệnh điều khiển.
 | Front/rear không online | ROS publisher có hai topic? Gateway counter tăng? Metadata ảnh có đúng `bgr8`/640×360/frame ID? | ROS → gateway → RTP. |
 | Có publisher ảnh nhưng MediaMTX vẫn `i/o timeout` | Chạy hai lệnh `ros2 topic echo ... --once --timeout 5` ở mục 4.1. Nếu không có frame, xem log `intel_camera_node` và thiết bị USB; publisher tồn tại không đủ. Gateway `sent frames` đứng yên nghĩa là không có RTP mới cho MediaMTX. | Node camera → gateway. |
 | Navigation/Mapping báo chờ `/map` | Chạy `ros2 topic info /map -v`: phải có publisher `nav_msgs/msg/OccupancyGrid` và hai subscriber `robot_hmi_map_raster`; kiểm `ROS_DOMAIN_ID`/DDS và `ROS_MAP_ENABLED=true` nếu không thấy subscriber. | Nguồn ROS → backend. |
+| Bấm Dừng mapping nhưng chưa biết robot đã dừng | UI đóng phiên sau `POST /api/mapping/stop`; xem `stopDelivery` trong Network và log listener SLAM trên robot. `sent` chỉ xác nhận gửi tới rosbridge; `unavailable` báo đường gửi chưa sẵn sàng. Thiếu ACK/ID phiên nên không thể xác nhận robot đã lưu xong từ UI. | Browser → backend → rosbridge → listener robot. |
 | Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, trạng thái `GET /api/ros-map`, request PNG; web kiểm revision khoảng mỗi giây khi xem live và tab hiển thị, tạm dừng ở saved view/tab ẩn rồi refresh khi quay lại. Nếu publisher biến mất, backend xóa ảnh cache và chuyển về chờ. | ROS worker → API → browser. |
 | Bản đồ vừa lưu không khớp ROS `/map` | `finish_mapping` hiện lưu grid với `source=mock`, không phải snapshot của `/map` thật. Có thể xem nó như dữ liệu lịch sử của luồng hiện tại, nhưng không dùng làm bằng chứng SLAM ROS. | Hợp đồng lưu map ROS còn cần chốt. |
 | X/Y/góc quay trống hoặc `/odom` báo cũ | Kiểm publisher `/odom`, Terminal R ở cổng `9090`, `ROSBRIDGE_URL` trong `backend/.env`, `ROS_DOMAIN_ID`/DDS và log kết nối rosbridge. `/odom` phải tới đều trước khi hết hạn 1500 ms. | ROS `/odom` → rosbridge → backend `/ws`. |

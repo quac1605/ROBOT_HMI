@@ -22,9 +22,24 @@ export function createNavigationRouter({
     lifecycle,
     routeService,
     missionService,
+    mappingService = null,
     cmdInService = null,
 }) {
     const router = express.Router();
+
+    async function assertNoActiveRobotJob(req) {
+        // DB state survives backend restart, while cmdInService's in-memory
+        // mapping/mission flags do not. Check both before publishing AUTO.
+        const [mapping, mission] = await Promise.all([
+            mappingService?.getActiveMappingSession?.(),
+            missionService?.getActiveMission?.(),
+        ]);
+        lifecycle.assertRequestSessionCurrent(req);
+        if (mapping?.session) throw Object.assign(new Error('MAPPING_ACTIVE_OR_UNKNOWN'),
+            { code: 'MAPPING_ACTIVE_OR_UNKNOWN', status: 409 });
+        if (mission?.mission) throw Object.assign(new Error('MISSION_ACTIVE_OR_UNKNOWN'),
+            { code: 'MISSION_ACTIVE_OR_UNKNOWN', status: 409 });
+    }
 
     // 1. POST /api/routes/preview - Xem trước lộ trình
     router.post('/routes/preview', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
@@ -108,6 +123,19 @@ export function createNavigationRouter({
 
     // 8. Ước lượng vị trí robot trước nhiệm vụ AUTO (/cmd_in original_poss).
     if (cmdInService) {
+        router.post('/navigation/original-position/prepare', lifecycle.requireAuth, lifecycle.requireCsrf,
+            async (req, res, next) => {
+                try {
+                    lifecycle.assertRequestSessionCurrent(req);
+                    await assertNoActiveRobotJob(req);
+                    res.status(200).json(OriginalPositionResponseSchema.parse({
+                        originalPosition: cmdInService.beginAutoPoseSelection(),
+                    }));
+                } catch (err) {
+                    next(err);
+                }
+            });
+
         router.get('/navigation/original-position', lifecycle.requireAuth, (req, res, next) => {
             try {
                 lifecycle.assertRequestSessionCurrent(req);
@@ -119,10 +147,11 @@ export function createNavigationRouter({
             }
         });
 
-        router.put('/navigation/original-position', lifecycle.requireAuth, lifecycle.requireCsrf, (req, res, next) => {
+        router.put('/navigation/original-position', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
             try {
                 lifecycle.assertRequestSessionCurrent(req);
                 const { original_poss } = SetOriginalPositionRequestSchema.parse(req.body);
+                await assertNoActiveRobotJob(req);
                 const originalPosition = cmdInService.setOriginalPose(original_poss);
                 res.status(200).json(OriginalPositionResponseSchema.parse({ originalPosition }));
             } catch (err) {
@@ -131,10 +160,11 @@ export function createNavigationRouter({
             }
         });
 
-        router.put('/navigation/target', lifecycle.requireAuth, lifecycle.requireCsrf, (req, res, next) => {
+        router.put('/navigation/target', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
             try {
                 lifecycle.assertRequestSessionCurrent(req);
                 const { target } = SetTargetRequestSchema.parse(req.body);
+                await assertNoActiveRobotJob(req);
                 res.status(200).json(TargetResponseSchema.parse({ target: cmdInService.setTarget(target) }));
             } catch (err) {
                 if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });

@@ -761,10 +761,32 @@ ros2 launch human_detection gesture.launch.py
 ~~~bash
 read -r -p 'ROS_DOMAIN_ID đã xác nhận: ' ROS_DOMAIN_ID
 export ROS_DOMAIN_ID
-source /opt/ros/jazzy/setup.bash
-source "$HOME/ROBOT_HMI/ros2_ws/install/setup.bash"
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml address:=127.0.0.1 port:=9090
+cd "$HOME/ROBOT_HMI"
+bash tools/run_rosbridge.sh
 ~~~
+
+Script source Jazzy và overlay `robot_hmi_msgs`, rồi chạy một rosbridge dùng
+chung cho mọi topic backend cần. Backend ở Terminal A nối tới cùng tiến trình
+qua `ROSBRIDGE_URL=ws://127.0.0.1:9090`; `/cmd_in` và `/map_name`
+(`std_msgs/msg/String`) không cần terminal hoặc rosbridge riêng. Worker `/map`
+vẫn dùng `rclpy` trực tiếp và được backend mở từ Terminal A. Node SLAM robot
+hiện chưa subscribe `/map_name`, nên topic này chưa đổi tên thư mục lưu map
+trên robot. Nếu bridge đặt ở
+máy khác, chạy script với `ROSBRIDGE_BIND_ADDRESS=<IPv4_LAN_CUA_MAY_BRIDGE>`
+và, nếu cần, `ROSBRIDGE_PORT=<PORT>`, rồi đặt `ROSBRIDGE_URL` trên máy HMI
+thành `ws://<IPv4_LAN_CUA_MAY_BRIDGE>:<PORT>`. ROS domain/DDS của bridge phải
+khớp nguồn topic robot; chỉ cho phép máy HMI truy cập cổng bridge.
+
+Listener SLAM là tiến trình riêng, không phải một rosbridge thứ hai. Sau khi
+bật driver LiDAR/IMU, trên robot dùng cùng `ROS_DOMAIN_ID` và chạy:
+
+~~~bash
+cd "$HOME/goi_nhom_dien_tu"
+python3 run_on_command.py --source "$HOME/ROBOT_HMI/ros2_ws/install/setup.bash" --khong-hien
+~~~
+
+Lệnh trên giả định hai repo đã nằm ở các đường dẫn đó; chỉnh `--source` theo
+workspace HMI thực tế nếu khác. Listener hiện chỉ subscribe `/cmd_in`.
 
 **Terminal A — backend + Vite HTTPS, một script cho hai tiến trình.** Dùng IP đã gán và Node đã ghim. Script đợi <code>/api/health/live</code> backend trước khi mở Vite LAN. <code>ROS_DOMAIN_ID</code> được worker map kế thừa; không activate venv gesture tại terminal này.
 

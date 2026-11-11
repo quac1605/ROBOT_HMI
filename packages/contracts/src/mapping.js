@@ -18,6 +18,21 @@ export const FinishMappingRequestSchema = z
   })
   .strict();
 
+export const StopMappingRequestSchema = z
+  .object({
+    mappingSessionId: z.string().trim().min(1).max(128),
+    requestId: RequestIdSchema,
+  })
+  .strict();
+
+export const StopMappingResponseSchema = z
+  .object({
+    mappingSessionId: z.string().min(1),
+    status: z.literal('stopped'),
+    stopDelivery: z.enum(['sent', 'unavailable']),
+  })
+  .strict();
+
 export const MapAssetSchema = z
   .object({
     type: z.enum(['grid_json', 'yaml_meta', 'preview_png']),
@@ -74,9 +89,16 @@ export { JobSchema } from './job.js';
 // Schemas xác thực response tại biên RobotClient
 export const ListMapsResponseSchema = z.array(MapMetadataSchema);
 export const GetMapResponseSchema = MapMetadataSchema;
+export const MappingStartEvidenceSchema = z.object({
+  status: z.enum(['pending', 'observed', 'unconfirmed', 'interrupted', 'unknown']),
+  odomSeen: z.boolean(),
+  mapSeen: z.boolean(),
+  mapRevision: z.string().regex(/^[a-f0-9]{32}$/).nullable().optional(),
+}).strict();
 export const GetActiveMappingSessionResponseSchema = z
   .object({
     session: MappingSessionSchema.nullable(),
+    startEvidence: MappingStartEvidenceSchema.nullable().optional(),
   })
   .strict();
 

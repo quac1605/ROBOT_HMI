@@ -104,11 +104,6 @@ export function createRemoteTransport({
             path.startsWith('//')) throw transportError('INVALID_HTTP_PATH');
         if (pending.size >= MAX_PENDING) throw transportError('HTTP_PENDING_LIMIT');
         const epoch = authEpoch;
-        const ownerEpoch = connectionEpoch;
-        // Login rotates the session and logout revokes it. The backend may
-        // close the old socket before sending the HTTP response; that close
-        // is expected for these two auth transitions, not a failed request.
-        const sessionTransition = path === '/api/auth/login' || path === '/api/auth/logout';
         const controller = new AbortController();
         pending.add(controller);
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -118,8 +113,11 @@ export function createRemoteTransport({
                 signal: controller.signal,
             });
             const body = response.status === 204 ? null : await readBounded(response);
-            if (epoch !== authEpoch || disposed ||
-                (!sessionTransition && ownerEpoch !== connectionEpoch)) {
+            // WebSocket reconnects rotate the control capability, but they do
+            // not invalidate an authenticated HTTP result. In particular a
+            // mapping Stop can commit while /ws drops, then still return its
+            // successful response. Auth changes remain the response fence.
+            if (epoch !== authEpoch || disposed) {
                 throw transportError('OPERATION_SUPERSEDED', { outcomeUnknown: method !== 'GET' });
             }
             const rotated = response.headers.get('X-CSRF-Token');
@@ -196,7 +194,7 @@ export function createRemoteTransport({
         closeSocket(appSocket); closeSocket(mapSocket);
         appSocket = null; mapSocket = null;
         helloData = null; mapHelloData = null;
-        connectionEpoch++; // Fence callbacks and HTTP owner responses.
+        connectionEpoch++; // Fence socket callbacks and control capabilities.
         emitStatus('disconnected');
     }
 

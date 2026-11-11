@@ -11,7 +11,7 @@ import { createMotionAdmissionGate } from '@robot-hmi/control-domain/motionAdmis
 import { createControlAuthority } from '@robot-hmi/control-domain/controlAuthority';
 import { createCmdInService } from '../src/services/cmdInService.js';
 import { createMockRosAdapter } from '../src/ros/mockRosAdapter.js';
-import { createRosbridgeCmdInPublisher } from '../src/ros/rosbridgeCmdInPublisher.js';
+import { createRosbridgeCommandGateway } from '../src/ros/rosbridgeGateway.js';
 import { createRosbridgeClient } from '../src/ros/rosbridgeClient.js';
 import { createRobotRuntime } from '../src/runtime.js';
 import { createNavigationRouter } from '../src/routes/navigationRouter.js';
@@ -28,7 +28,7 @@ function fixture() {
     const sent = [];
     const service = createCmdInService({
         publishers: [{ publish: message => sent.push(structuredClone(message)) }], now: () => NOW,
-        getSafetyState: () => ({ mode: 'idle', rosConnected: true }),
+        getSafetyState: () => ({ mode: 'idle', rosConnected: true, bridgeConnected: true }),
     });
     return { service, sent };
 }
@@ -130,6 +130,69 @@ test('AUTO API rejects disconnected rosbridge without retaining an unsent target
     assert.equal(service.getOriginalPosition(), null);
 });
 
+test('prepare AUTO publishes empty selection before /odom; selected pose follows, but target still waits for /odom', () => {
+    const sent = [];
+    let state = { mode: 'idle', rosConnected: true, bridgeConnected: true };
+    const service = createCmdInService({
+        publishers: [{ publish: message => { sent.push(structuredClone(message)); return true; } }],
+        now: () => NOW, getSafetyState: () => state,
+    });
+    service.setOriginalPose({ x: 5, y: 6, theta: 0.5 });
+    service.setTarget([{ x: 8, y: 9, theta: 0 }]);
+    state = { ...state, rosConnected: false };
+    assert.equal(service.beginAutoPoseSelection(), null);
+    assert.deepEqual(sent.at(-1), packet('AUTO'));
+    assert.deepEqual(service.getTarget(), []);
+    assert.equal(service.getOriginalPosition(), null);
+    const selected = { x: 1.25, y: -2, theta: 0.75 };
+    assert.deepEqual(service.setOriginalPose(selected), selected);
+    assert.deepEqual(sent.at(-1), packet('AUTO', 0, 0, [], poseToPoseStamped(selected, { stamp: NOW })));
+    assert.throws(() => service.setTarget([{ x: 2, y: 3, theta: 0 }]),
+        error => error.code === 'ROS_UNAVAILABLE');
+    state = { ...state, rosConnected: true };
+    service.setTarget([{ x: 2, y: 3, theta: 0 }]);
+    state = { ...state, rosConnected: false };
+    assert.throws(() => service.setOriginalPose(selected), error => error.code === 'ROS_UNAVAILABLE');
+    service.emergencyStop();
+    assert.throws(() => service.setOriginalPose(selected), error => error.code === 'ROS_UNAVAILABLE');
+    service.dispose();
+});
+
+test('prepare AUTO rejects active jobs and rolls back cached command if rosbridge send fails', () => {
+    const sent = [];
+    let state = { mode: 'idle', rosConnected: true, bridgeConnected: true };
+    let delivery = true;
+    const service = createCmdInService({
+        publishers: [{ publish: message => { if (delivery) sent.push(structuredClone(message)); return delivery; } }],
+        now: () => NOW, getSafetyState: () => state,
+    });
+    const oldPose = { x: 4, y: 5, theta: 0.1 };
+    service.setOriginalPose(oldPose);
+    service.setTarget([{ x: 6, y: 7, theta: 0 }]);
+    service.onRobotState({ mode: 'navigating', activeMissionId: 'mission-1' });
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'ORIGINAL_POSITION_DURING_MISSION');
+    service.onRobotState({ mode: 'idle', activeMissionId: null });
+    service.onRobotState({ mode: 'mapping' });
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'ORIGINAL_POSITION_DURING_MISSION');
+    service.onRobotState({ mode: 'idle' });
+    service.setTarget([{ x: 6, y: 7, theta: 0 }]);
+    const oldTarget = service.getTarget();
+    state = { ...state, activeMappingSessionId: 'reserved-map' };
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'MAPPING_ACTIVE_OR_UNKNOWN');
+    state = { ...state, activeMappingSessionId: null, activeMissionId: 'reserved-mission' };
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'MISSION_ACTIVE_OR_UNKNOWN');
+    state = { ...state, activeMissionId: null };
+    state = { ...state, bridgeConnected: false, rosConnected: false };
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'ROS_UNAVAILABLE');
+    state = { ...state, bridgeConnected: true };
+    delivery = false;
+    assert.throws(() => service.beginAutoPoseSelection(), error => error.code === 'ROS_UNAVAILABLE');
+    assert.deepEqual(service.getTarget(), oldTarget);
+    assert.deepEqual(service.getOriginalPosition(), oldPose);
+    assert.equal(service.getMode(), 'AUTO');
+    service.dispose();
+});
+
 test('mission cancellation sends STOP', () => {
     const { service, sent } = fixture();
     service.onMotionCommand({ origin: 'mission', poses });
@@ -155,6 +218,34 @@ test('rosbridge reconnection clears active mode and target', () => {
     assert.deepEqual(sent.at(-1), packet('AUTO'));
 });
 
+test('rosbridge reconnect cancels the odom-free AUTO pose selection window', () => {
+    const service = createCmdInService({
+        publishers: [{ publish: () => true }],
+        getSafetyState: () => ({ mode: 'idle', bridgeConnected: true, rosConnected: false }),
+    });
+    service.beginAutoPoseSelection();
+    service.resetForConnection();
+    assert.equal(service.getMode(), 'STOP');
+    assert.throws(() => service.setOriginalPose({ x: 1, y: 1, theta: 0 }),
+        error => error.code === 'ROS_UNAVAILABLE');
+    service.dispose();
+});
+
+test('failed SLAM publish restores the pending AUTO pose selection', () => {
+    let delivery = true;
+    const service = createCmdInService({
+        publishers: [{ publish: () => delivery }],
+        getSafetyState: () => ({ mode: 'idle', bridgeConnected: true, rosConnected: false }),
+    });
+    service.beginAutoPoseSelection();
+    delivery = false;
+    assert.equal(service.setMode('SLAM'), false);
+    assert.equal(service.getMode(), 'AUTO');
+    delivery = true;
+    assert.deepEqual(service.setOriginalPose({ x: 1, y: 2, theta: 0 }), { x: 1, y: 2, theta: 0 });
+    service.dispose();
+});
+
 test('navigation API publishes selected target and original pose immediately', async t => {
     const { service, sent } = fixture();
     const app = express();
@@ -171,6 +262,10 @@ test('navigation API publishes selected target and original pose immediately', a
     const put = (path, body) => fetch(base + path, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     });
+    const prepare = await fetch(base + '/api/navigation/original-position/prepare', { method: 'POST' });
+    assert.equal(prepare.status, 200);
+    assert.deepEqual(await prepare.json(), { originalPosition: null });
+    assert.deepEqual(sent.at(-1), packet('AUTO'));
     const pose = await put('/api/navigation/original-position', { original_poss: { x: 0.5, y: -1, theta: 0.25 } });
     assert.equal(pose.status, 200);
     assert.equal((await pose.json()).originalPosition.x, 0.5);
@@ -181,6 +276,41 @@ test('navigation API publishes selected target and original pose immediately', a
     assert.equal((await target.json()).target.length, 1);
     assert.equal(sent.at(-1).target.length, 1);
     assert.deepEqual(sent.at(-1).target[0].pose.orientation, yawToQuaternion(Math.PI / 2));
+});
+
+test('navigation prepare checks persisted mapping and mission state before publishing', async t => {
+    const { service, sent } = fixture();
+    let mapping = { session: { mappingSessionId: 'map-1' } };
+    let mission = { mission: null };
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createNavigationRouter({
+        lifecycle: { requireAuth: (_req, _res, next) => next(), requireCsrf: (_req, _res, next) => next(),
+            assertRequestSessionCurrent: () => {} },
+        mappingService: { getActiveMappingSession: async () => mapping },
+        missionService: { getActiveMission: async () => mission },
+        cmdInService: service,
+    }));
+    app.use((error, _req, res, _next) => res.status(error.status ?? 500).json({ code: error.code }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(async () => { service.dispose(); await new Promise(resolve => server.close(resolve)); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const prepare = () => fetch(base + '/api/navigation/original-position/prepare', { method: 'POST' });
+    const mapped = await prepare();
+    assert.equal(mapped.status, 409);
+    assert.equal((await mapped.json()).code, 'MAPPING_ACTIVE_OR_UNKNOWN');
+    assert.deepEqual(sent, []);
+    mapping = { session: null };
+    mission = { mission: { missionId: 'mission-1' } };
+    const missioned = await prepare();
+    assert.equal(missioned.status, 409);
+    assert.equal((await missioned.json()).code, 'MISSION_ACTIVE_OR_UNKNOWN');
+    assert.deepEqual(sent, []);
+    mission = { mission: null };
+    const allowed = await prepare();
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(sent.at(-1), packet('AUTO'));
 });
 
 test('control authority claim/release switches MANUAL to AUTO after zero command', async t => {
@@ -207,6 +337,34 @@ test('control authority claim/release switches MANUAL to AUTO after zero command
     assert.ok(sent.some(message => message.mode === 'MANUAL' && message.joystick.v_m === 0));
 });
 
+test('mapping Stop without feedback opens only zero-velocity SLAM admission', async t => {
+    const motionGate = createMotionAdmissionGate();
+    let state = { mode: 'mapping', rosConnected: false,
+        activeMissionId: null, activeMappingSessionId: 'map-1', velocity: ZERO,
+        motionInhibited: false, motionInhibitReason: null };
+    const sharedRobotState = {
+        getSnapshot: () => structuredClone(state),
+        update(patch) { state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }; },
+    };
+    const adapter = createMockRosAdapter({ sourceHealthy: () => false,
+        setEvery: () => null, clearEvery: () => {} });
+    const authority = createControlAuthority({ sharedRobotState,
+        telemetry: { getControlState: () => ({ snapshot: sharedRobotState.getSnapshot(), transportStale: false }) },
+        motionGate, motionSource: adapter });
+    t.after(() => { authority.dispose(); adapter.dispose(); });
+    const subject = authority.createSession('mapping-stop', { stopOnly: true });
+    const accepted = await authority.requestStop({ requestId: 'stop-map-1', keepMode: true }, subject);
+    assert.equal(accepted.status, 'accepted');
+    assert.equal(sharedRobotState.getSnapshot().motionInhibited, true);
+    assert.throws(() => motionGate.enter(), error => error.code === 'MOTION_ADMISSION_BLOCKED');
+    assert.equal(authority.allowMappingRestartAfterStop('stop-map-1'), true);
+    assert.equal(motionGate.enterMappingStart(), 1);
+    assert.throws(() => motionGate.enter(), error => error.code === 'MOTION_ADMISSION_BLOCKED');
+    const stopState = (await authority.getControlState(subject)).payload.stop;
+    assert.equal(stopState.status, 'accepted');
+    assert.equal(stopState.confirmation, null);
+});
+
 test('rosbridge publisher starts each connection with STOP and never replays the target', () => {
     const sockets = [];
     const reconnectTimers = [];
@@ -218,11 +376,11 @@ test('rosbridge publisher starts each connection with STOP and never replays the
     const client = createRosbridgeClient({ url: 'ws://127.0.0.1:9090', reconnectMs: 1000,
         WebSocketImpl: FakeSocket, setTimer: fn => { reconnectTimers.push(fn); return null; }, clearTimer: () => {} });
     let resets = 0;
-    const publisher = createRosbridgeCmdInPublisher({ client, onReconnect: () => { resets++; } });
+    const publisher = createRosbridgeCommandGateway({ client, onReconnect: () => { resets++; } });
     client.start();
     sockets[0].emit('open');
     assert.deepEqual(sockets[0].frames[1].msg, packet('STOP'));
-    publisher.publish(packet('AUTO', 0, 0, stamped(poses)));
+    publisher.publishCmdIn(packet('AUTO', 0, 0, stamped(poses)));
     sockets[0].emit('close');
     reconnectTimers.shift()();
     sockets[1].emit('open');
@@ -232,7 +390,32 @@ test('rosbridge publisher starts each connection with STOP and never replays the
     client.dispose();
 });
 
-test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom, /gesture and TF', async t => {
+test('one rosbridge socket sends /map_name before the SLAM command', () => {
+    const sockets = [];
+    class FakeSocket extends EventEmitter {
+        constructor() { super(); this.frames = []; sockets.push(this); }
+        send(data) { this.frames.push(JSON.parse(data)); }
+        terminate() { this.emit('close'); }
+    }
+    const client = createRosbridgeClient({ url: 'ws://127.0.0.1:9090',
+        WebSocketImpl: FakeSocket, setTimer: () => null, clearTimer: () => {} });
+    const gateway = createRosbridgeCommandGateway({ client });
+    client.start();
+    sockets[0].emit('open');
+    assert.equal(gateway.publishMapName('Tầng 1'), true);
+    assert.equal(gateway.publishCmdIn(buildCmdInMessage({ mode: 'SLAM' })), true);
+    assert.deepEqual(sockets[0].frames.filter(frame => frame.op === 'publish').map(frame => ({
+        topic: frame.topic, msg: frame.msg,
+    })), [
+        { topic: '/cmd_in', msg: packet('STOP') },
+        { topic: '/map_name', msg: { data: 'Tầng 1' } },
+        { topic: '/cmd_in', msg: packet('SLAM') },
+    ]);
+    gateway.dispose();
+    client.dispose();
+});
+
+test('runtime uses one rosbridge connection for /map_name, /cmd_in and robot telemetry', async t => {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => wss.once('listening', resolve));
     const connections = [];
@@ -248,7 +431,7 @@ test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom, /gestu
         connectionRegistry: createFakeRegistry(), mapPersistence: { getReadyMap: async () => null }, assetStore: {},
     });
     t.after(async () => { runtime.dispose(); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); });
-    await waitFor(() => connections[0]?.length >= 7, { label: 'rosbridge subscriptions and STOP' });
+    await waitFor(() => connections[0]?.length >= 8, { label: 'rosbridge subscriptions, advertisements and STOP' });
     assert.deepEqual(connections[0].slice(0, 6).map(op => [op.op, op.topic]).sort(), [
         ['advertise', '/cmd_in'], ['subscribe', '/cmd_vel'], ['subscribe', '/gesture'], ['subscribe', '/odom'],
         ['subscribe', '/tf'], ['subscribe', '/tf_static'],
@@ -256,9 +439,18 @@ test('runtime uses one rosbridge connection for /cmd_in, /cmd_vel, /odom, /gestu
     assert.throws(() => runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]),
         error => error.code === 'ROS_UNAVAILABLE');
     assert.deepEqual(connections[0][6].msg, packet('STOP'));
+    assert.deepEqual(connections[0].find(op => op.op === 'advertise' && op.topic === '/map_name'), {
+        op: 'advertise', id: 'hmi:/map_name', topic: '/map_name', type: 'std_msgs/msg/String',
+    });
+    assert.equal(runtime.cmdInService.beginAutoPoseSelection(), null);
+    const prepared = await waitFor(() => connections[0].find(op => op.op === 'publish' &&
+        op.msg.mode === 'AUTO' && op.msg.target.length === 0), { label: 'odom-free AUTO prepare' });
+    assert.deepEqual(prepared.msg, packet('AUTO'));
+    runtime.cmdInService.setOriginalPose({ x: 0.5, y: -1, theta: 0.25 });
     runtime.sharedRobotState.update({ rosConnected: true });
     runtime.cmdInService.setTarget([{ x: 1, y: 2, theta: 0 }]);
-    const published = await waitFor(() => connections[0].find(op => op.op === 'publish' && op.msg.mode === 'AUTO'),
+    const published = await waitFor(() => connections[0].find(op => op.op === 'publish' && op.msg.mode === 'AUTO' &&
+        op.msg.target.length === 1),
         { label: '/cmd_in AUTO publish' });
     assert.equal(published.msg.target.length, 1);
 });

@@ -3,7 +3,7 @@ import { stableStringify } from '@robot-hmi/control-domain/stableStringify';
 import { withTransaction } from './transaction.js';
 
 const OPERATIONS = new Set([
-  'start_mapping', 'finish_mapping', 'activate_map', 'preview_route',
+  'start_mapping', 'stop_mapping', 'finish_mapping', 'activate_map', 'preview_route',
   'save_route', 'create_mission', 'cancel_mission',
 ]);
 const MAX_RECORDS_PER_SCOPE = 4096;
@@ -50,7 +50,9 @@ export function operationFingerprint(operation, payload) {
 }
 
 // `principalScope` must be derived by the server from the authenticated user/robot.
-// `create` performs only PostgreSQL writes, never ROS/filesystem I/O while holding the lock.
+// Normally `create` performs only PostgreSQL writes. The mapping Stop path is
+// an exception: it sends an idempotent, nonblocking safety STOP while the
+// active-session row is locked, so a new SLAM cannot overtake it.
 export async function reserveBusinessOperation({
   pool, principalScope, requestId, operation, payload, create, now = Date.now,
   maxRecordsPerScope = MAX_RECORDS_PER_SCOPE,

@@ -19,12 +19,8 @@ import { createMissionsRepository } from './repositories/missions.js';
 import { createRouteService } from './services/routeService.js';
 import { createMissionService } from './services/missionService.js';
 import { createCameraService } from './services/cameraService.js';
-import { createCmdInService } from './services/cmdInService.js';
-import { createRosbridgeCmdInPublisher } from './ros/rosbridgeCmdInPublisher.js';
-import { createRosStatusService } from './services/rosStatusService.js';
-import { createRosbridgeClient } from './ros/rosbridgeClient.js';
+import { createRosbridgeGateway } from './ros/rosbridgeGateway.js';
 import { createRosMapService } from './ros/rosMapService.js';
-import { loadRosStatusSpec } from './ros/rosStatusSpec.js';
 
 function createInitialRobotState() {
     return {
@@ -88,28 +84,16 @@ export function createRobotRuntime({
     const motionGate = createMotionAdmissionGate();
     const mappingDriveGate = createMappingDriveGate();
 
-    // Một rosbridge dùng chung: publish /cmd_in; subscribe /odom, /cmd_vel và TF.
-    // Không có ROSBRIDGE_URL thì backend không nối ROS, giữ hành vi mock cũ.
-    const rosStatusSpec = config?.ROSBRIDGE_URL ? loadRosStatusSpec(rosStatusSpecPath) : null;
-    const rosbridge = rosStatusSpec ? createRosbridgeClient({
-        url: config.ROSBRIDGE_URL,
-        reconnectMs: rosStatusSpec.bridge.reconnect_ms,
-        logger,
-    }) : null;
-    let cmdInService = null;
-    const cmdInPublishers = rosbridge ? [createRosbridgeCmdInPublisher({
-        client: rosbridge,
-        onReconnect: () => cmdInService?.resetForConnection(),
-    })] : [];
-    cmdInService = createCmdInService({
-        publishers: cmdInPublishers, logger,
-        getSafetyState: () => {
-            const state = sharedRobotState.getSnapshot();
-            return { ...state, rosConnected: state.rosConnected && (!rosbridge || rosbridge.isConnected()) };
+    // Gateway owns the one rosbridge socket and every topic registration.
+    let rosMapService = null;
+    const gateway = createRosbridgeGateway({
+        url: config?.ROSBRIDGE_URL, rosStatusSpecPath, sharedRobotState, logger,
+        mapFrameId: () => {
+            const metadata = rosMapService?.getMetadata();
+            return metadata?.status === 'ready' ? metadata.geometry.frameId : null;
         },
     });
-    // Vào phiên tạo bản đồ thì /cmd_in chuyển sang mode slam.
-    const unsubscribeCmdInRobotState = sharedRobotState.subscribe(state => cmdInService.onRobotState(state));
+    const { cmdInService, slamCommand, rosStatusService } = gateway;
 
     const adapter = createMockRosAdapter({
         sourceHealthy: () => {
@@ -122,7 +106,7 @@ export function createRobotRuntime({
     const telemetry = {
         getControlState: () => ({
             snapshot: sharedRobotState.getSnapshot(),
-            transportStale: rosbridge ? !rosbridge.isConnected() : false,
+            transportStale: gateway.hasClient ? !gateway.isConnected() : false,
         }),
     };
 
@@ -147,6 +131,9 @@ export function createRobotRuntime({
         onControlClaimed: context => cmdInService.setMode(context.kind === 'mapping' ? 'SLAM' : 'MANUAL'),
         onControlReleased: context => { if (context.kind === 'manual') cmdInService.setMode('AUTO'); },
     });
+    const mappingStopSubject = controlAuthority.createSession('internal:mapping-stop', {
+        stopOnly: true,
+    });
 
     const controlSubjectRegistry = createControlSubjectRegistry(controlAuthority);
 
@@ -163,7 +150,7 @@ export function createRobotRuntime({
         registry: connectionRegistry,
         lifecycle,
     });
-    const rosMapService = createRosMapService({
+    rosMapService = createRosMapService({
         enabled: config.ROS_MAP_ENABLED === 'true',
         setupPath: config.ROS_MAP_SETUP,
         logger,
@@ -184,6 +171,19 @@ export function createRobotRuntime({
         assertMappingFinishSafe: id => controlAuthority.assertMappingFinishSafe(id),
         sharedRobotState,
         jobService,
+        slamCommand,
+        requestControlStop: requestId => controlAuthority.requestStop({
+            requestId, keepMode: true,
+        }, mappingStopSubject),
+        allowMappingRestartAfterStop: requestId =>
+            controlAuthority.allowMappingRestartAfterStop(requestId),
+        getStartObservation: gateway.hasClient ? () => ({
+            connected: gateway.isConnected(),
+            connectionEpoch: gateway.getConnectionEpoch(),
+            odomSequence: rosStatusService?.getPoseObservationSequence() ?? 0,
+            mapSequence: rosMapService.getObservationSequence(),
+            mapRevision: rosMapService.getMetadata().revision ?? null,
+        }) : null,
         lifecycle,
     });
 
@@ -225,24 +225,8 @@ export function createRobotRuntime({
         lifecycle,
     });
 
-    // Trạng thái thật từ ROS 2 qua kết nối rosbridge dùng chung.
-    let rosStatusService = null;
-    if (rosbridge) {
-        rosStatusService = createRosStatusService({
-            sharedRobotState,
-            spec: rosStatusSpec,
-            client: rosbridge,
-            logger,
-            mapFrameId: () => {
-                const metadata = rosMapService.getMetadata();
-                return metadata.status === 'ready' ? metadata.geometry.frameId : null;
-            },
-            ownsClient: false,
-        });
-        // Đăng ký /cmd_in, /cmd_vel, /odom, /gesture và TF trước khi mở kết nối.
-        rosbridge.start();
-        rosStatusService.start();
-    }
+    // Gateway đăng ký mọi topic trước khi mở duy nhất một kết nối rosbridge.
+    gateway.start();
     rosMapService.start();
 
     function publishMappingPose() {
@@ -288,7 +272,6 @@ export function createRobotRuntime({
         cmdInService,
         rosStatusService,
         dispose() {
-            rosStatusService?.dispose();
             cameraService.dispose();
             clearInterval(mappingAgeTimer);
             unsubscribeMappingPose();
@@ -299,9 +282,7 @@ export function createRobotRuntime({
             controlSubjectRegistry.dispose();
             controlAuthority.dispose();
             adapter.dispose();
-            unsubscribeCmdInRobotState();
-            cmdInService.dispose();
-            rosbridge?.dispose();
+            gateway.dispose();
         },
     };
 }

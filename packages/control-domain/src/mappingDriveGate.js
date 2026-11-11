@@ -33,6 +33,12 @@ export function createMappingDriveGate() {
             assertFinish(id);
             current.phase = 'finishing';
         },
+        beginStop(id) {
+            const state = exact(id);
+            if (state.phase === 'finishing') fail('MAPPING_PHASE_BLOCKED');
+            // Fence an in-flight Start or drive command before any STOP await.
+            state.phase = 'stopping';
+        },
         finishFailed(id) {
             const state = exact(id);
             if (state.phase !== 'finishing') fail('MAPPING_PHASE_BLOCKED');

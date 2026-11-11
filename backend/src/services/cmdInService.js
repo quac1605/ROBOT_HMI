@@ -16,6 +16,9 @@ export function createCmdInService({
     let originalPosition = null;
     let mappingActive = false;
     let navigationActive = false;
+    // AUTO can start localization before /odom exists. Only a deliberate pose
+    // selection may send its follow-up original_poss through that gap.
+    let autoPoseSelectionPending = false;
     let disposed = false;
 
     function publish(velocity = ZERO) {
@@ -31,15 +34,47 @@ export function createCmdInService({
 
     function setMode(nextMode) {
         CmdInModeSchema.parse(nextMode);
+        const previous = { mode, target, autoPoseSelectionPending };
         mode = nextMode;
+        autoPoseSelectionPending = false;
         if (nextMode !== 'AUTO') target = [];
-        publish(ZERO);
+        const delivered = publish(ZERO);
+        // A failed SLAM bootstrap must not leave an unsent drive mode selected.
+        if (!delivered && nextMode === 'SLAM') {
+            mode = previous.mode;
+            target = previous.target;
+            autoPoseSelectionPending = previous.autoPoseSelectionPending;
+        }
+        return delivered;
     }
 
-    function assertAutoReady() {
+    function assertAutoReady({ allowPoseSelectionWithoutOdom = false } = {}) {
         const state = getSafetyState();
-        if (state?.rosConnected !== true) throw conflict('ROS_UNAVAILABLE');
+        if (state?.activeMappingSessionId) throw conflict('MAPPING_ACTIVE_OR_UNKNOWN');
+        if (state?.activeMissionId) throw conflict('MISSION_ACTIVE_OR_UNKNOWN');
+        if (allowPoseSelectionWithoutOdom) {
+            if (state?.bridgeConnected !== true) throw conflict('ROS_UNAVAILABLE');
+        } else if (state?.rosConnected !== true) throw conflict('ROS_UNAVAILABLE');
         if (state.mode !== 'idle') throw conflict('MODE_NOT_ALLOWED');
+    }
+
+    function beginAutoPoseSelection() {
+        if (disposed) throw conflict('SERVICE_DISPOSED');
+        if (navigationActive || mappingActive) throw conflict('ORIGINAL_POSITION_DURING_MISSION');
+        assertAutoReady({ allowPoseSelectionWithoutOdom: true });
+        const previous = { mode, target, originalPosition, originalPlanar, autoPoseSelectionPending };
+        // An earlier target or pose belongs to the previous navigation intent.
+        // The robot receives AUTO with zero velocity and an empty pose marker.
+        mode = 'AUTO';
+        target = [];
+        originalPosition = null;
+        originalPlanar = null;
+        autoPoseSelectionPending = true;
+        if (!publish(ZERO)) {
+            ({ mode, target, originalPosition, originalPlanar, autoPoseSelectionPending } = previous);
+            throw conflict('ROS_UNAVAILABLE');
+        }
+        return null;
     }
 
     function setTarget(raw) {
@@ -58,13 +93,14 @@ export function createCmdInService({
             target = previous.target;
             throw conflict('ROS_UNAVAILABLE');
         }
+        autoPoseSelectionPending = false;
         return structuredClone(target);
     }
 
     function setOriginalPose(raw) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('ORIGINAL_POSITION_DURING_MISSION');
-        assertAutoReady();
+        assertAutoReady({ allowPoseSelectionWithoutOdom: autoPoseSelectionPending });
         let nextPosition, nextPlanar;
         if (raw?.header) {
             nextPosition = PoseStampedSchema.parse(raw);
@@ -85,11 +121,13 @@ export function createCmdInService({
             originalPlanar = previous.originalPlanar;
             throw conflict('ROS_UNAVAILABLE');
         }
+        autoPoseSelectionPending = false;
         return { ...originalPlanar };
     }
 
     return {
         setMode,
+        beginAutoPoseSelection,
         setTarget,
         getTarget: () => structuredClone(target),
         setOriginalPose,
@@ -101,6 +139,7 @@ export function createCmdInService({
         resetForConnection() {
             mode = 'STOP';
             target = [];
+            autoPoseSelectionPending = false;
         },
         onMotionCommand({ origin, velocity = ZERO, poses }) {
             if (origin === 'mission') {
@@ -109,6 +148,7 @@ export function createCmdInService({
                     target = poses.map(pose => poseToPoseStamped(
                         { x: pose.x, y: pose.y, theta: pose.yaw }, { stamp }));
                     mode = 'AUTO';
+                    autoPoseSelectionPending = false;
                     publish(ZERO);
                 }
             } else if (origin === 'teleop') {
@@ -128,7 +168,7 @@ export function createCmdInService({
             const active = state?.mode === 'mapping';
             if (active && !mappingActive) {
                 mappingActive = true;
-                setMode('SLAM');
+                if (mode !== 'SLAM') setMode('SLAM');
             } else if (!active && mappingActive) {
                 mappingActive = false;
                 setMode('STOP');

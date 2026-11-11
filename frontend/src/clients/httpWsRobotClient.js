@@ -10,8 +10,10 @@ import {
     GetMapResponseSchema,
     GetActiveMappingSessionResponseSchema,
     StartMappingRequestSchema,
+    StopMappingRequestSchema,
     FinishMappingRequestSchema,
     StartMappingResponseSchema,
+    StopMappingResponseSchema,
     FinishMappingResponseSchema,
     JobSchema,
 } from '@robot-hmi/contracts/mapping';
@@ -333,6 +335,17 @@ export function createHttpWsRobotClient(options = {}) {
             return FinishMappingResponseSchema.parse(res);
         },
 
+        async stopMapping(args) {
+            requireAuthenticated();
+            args = StopMappingRequestSchema.parse(args);
+            const res = await transport.request('/api/mapping/stop', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(args),
+            });
+            return StopMappingResponseSchema.parse(res);
+        },
+
         subscribeJobs(listener) {
             requireAuthenticated();
             const generation = authGeneration;
@@ -428,6 +441,14 @@ export function createHttpWsRobotClient(options = {}) {
         async getOriginalPosition() {
             requireAuthenticated();
             const res = await transport.request('/api/navigation/original-position', { method: 'GET' });
+            return OriginalPositionResponseSchema.parse(res);
+        },
+
+        async beginAutoPoseSelection() {
+            requireAuthenticated();
+            const res = await transport.request('/api/navigation/original-position/prepare', {
+                method: 'POST',
+            });
             return OriginalPositionResponseSchema.parse(res);
         },
 
