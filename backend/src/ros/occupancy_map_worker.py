@@ -23,6 +23,7 @@ MAX_CELLS = 12_000_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CELL_TO_PALETTE = bytes(i + 1 if i <= 100 else 0 for i in range(256))
 VALID_CELL_BYTES = bytes(range(101)) + b"\xff"
+CONTENT_HASH_PREFIX = b"robot-hmi/occupancy/v1\0"
 PALETTE = bytes([176, 190, 197]) + b"".join(
     bytes([round(255 * (1 - value / 100))] * 3) for value in range(101)
 )
@@ -77,7 +78,20 @@ def encode_map(message, skip_revision=None):
              "nanosec": message.header.stamp.nanosec}
     map_load_time = {"sec": message.info.map_load_time.sec,
                      "nanosec": message.info.map_load_time.nanosec}
-    revision_hash = hashlib.sha256(raw)
+    raw_hash = hashlib.sha256(raw)
+    frame = geometry["frameId"].encode("utf-8")
+    if len(frame) > 65535:
+        raise ValueError("OccupancyGrid frame_id is too long")
+    # The catalog hashes its trinary PGM conversion with this same binary
+    # geometry format. map_load_time and header stamps are intentionally absent.
+    content_hash = raw_hash.copy()
+    content_hash.update(CONTENT_HASH_PREFIX)
+    content_hash.update(struct.pack(">H", len(frame)))
+    content_hash.update(frame)
+    content_hash.update(struct.pack(">IIfddd", width, height, geometry["resolution"],
+                                    geometry["origin"]["x"], geometry["origin"]["y"],
+                                    geometry["origin"]["yaw"]))
+    revision_hash = raw_hash
     # A fresh header stamp alone does not change the visible map. Avoid
     # re-encoding the same large PNG on every periodic OccupancyGrid publish.
     revision_hash.update(json.dumps([geometry, map_load_time],
@@ -111,6 +125,7 @@ def encode_map(message, skip_revision=None):
         raise ValueError("OccupancyGrid PNG exceeds the viewer limit")
     return {
         "revision": revision,
+        "contentHash": content_hash.hexdigest(),
         "geometry": geometry,
         "stamp": stamp,
         "mapLoadTime": map_load_time,

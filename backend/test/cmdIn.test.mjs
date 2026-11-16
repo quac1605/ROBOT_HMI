@@ -90,6 +90,17 @@ test('AUTO immediately publishes original_poss and target; STOP clears targets a
     for (const message of sent) CmdInMessageSchema.parse(message);
 });
 
+test('choosing a new map stops and clears the previous target and initial pose', () => {
+    const { service, sent } = fixture();
+    service.setOriginalPose({ x: 1, y: 2, theta: 0.5 });
+    service.setTarget([{ x: 8, y: 9, theta: 0 }]);
+    assert.equal(service.prepareMapSelection(), true);
+    assert.deepEqual(sent.at(-1), packet('STOP'));
+    assert.deepEqual(service.getTarget(), []);
+    assert.equal(service.getOriginalPosition(), null);
+    assert.equal(service.getMode(), 'STOP');
+});
+
 test('target and original pose cannot change during mission', () => {
     const { service } = fixture();
     service.onRobotState({ mode: 'navigating', activeMissionId: 'mission-1' });
@@ -390,7 +401,7 @@ test('rosbridge publisher starts each connection with STOP and never replays the
     client.dispose();
 });
 
-test('one rosbridge socket sends /map_name before the SLAM command', () => {
+test('one rosbridge socket publishes map names on both topics and preserves selected-map text', () => {
     const sockets = [];
     class FakeSocket extends EventEmitter {
         constructor() { super(); this.frames = []; sockets.push(this); }
@@ -402,14 +413,20 @@ test('one rosbridge socket sends /map_name before the SLAM command', () => {
     const gateway = createRosbridgeCommandGateway({ client });
     client.start();
     sockets[0].emit('open');
+    assert.deepEqual(sockets[0].frames.find(frame => frame.op === 'advertise' &&
+        frame.topic === '/selected_map'), {
+        op: 'advertise', id: 'hmi:/selected_map', topic: '/selected_map', type: 'std_msgs/msg/String',
+    });
     assert.equal(gateway.publishMapName('Tầng 1'), true);
     assert.equal(gateway.publishCmdIn(buildCmdInMessage({ mode: 'SLAM' })), true);
+    assert.equal(gateway.publishSelectedMap('Phòng_B2'), true);
     assert.deepEqual(sockets[0].frames.filter(frame => frame.op === 'publish').map(frame => ({
         topic: frame.topic, msg: frame.msg,
     })), [
         { topic: '/cmd_in', msg: packet('STOP') },
         { topic: '/map_name', msg: { data: 'Tầng 1' } },
         { topic: '/cmd_in', msg: packet('SLAM') },
+        { topic: '/selected_map', msg: { data: 'Phòng_B2' } },
     ]);
     gateway.dispose();
     client.dispose();

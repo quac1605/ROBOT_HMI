@@ -73,7 +73,7 @@ export default function AppShell() {
             />
             <Box>
               <Typography variant="h5" color="primary" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
-                Robot HMI
+                Robot AMR
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
                 Viện Khoa học và Công nghệ Việt Nam - Hàn Quốc

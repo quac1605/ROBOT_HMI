@@ -1,5 +1,7 @@
 # ROBOT_HMI — Hướng dẫn kiến trúc, luồng ROS 2 và đọc hiểu source
 
+**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi tên UI qua `/selected_map`; nút xóa chỉ tác động catalog trên backend. SQL lịch sử vẫn được giữ, không thêm migration. Các kết quả kiểm thử tháng 10 ở cuối tài liệu là lịch sử, kết quả hiện tại nằm trong OPTIMIZATION_BASELINE.md.
+
 Ngày rà soát: **15/10/2026**. Đối tượng: kỹ sư mới tiếp quản hệ thống.
 
 ## 1. Phạm vi và cách sử dụng báo cáo
@@ -51,7 +53,7 @@ React không tự thực hiện SLAM hoặc Nav2. Trong bản hiện tại, thu�
 │       └── package.xml        # Metadata/dependencies package ROS
 └── ROBOT_HMI/
     ├── frontend/src/
-    │   ├── pages/             # Navigation, Mapping, GestureDetection, Login
+    │   ├── pages/             # Navigation, Mapping, Login
     │   ├── components/        # Camera, map, joystick, trạng thái
     │   ├── clients/           # Mock/remote facade, HTTP/WS, WHEP reader
     │   ├── state/ và stores/  # Zustand workflow/robot/control state
@@ -146,7 +148,7 @@ Các ô liên kết đều trỏ tới file thật trên Ubuntu. “Kết nối�
 | [controlAuthority.js](/home/vistar/projects/ROBOT_HMI/packages/control-domain/src/controlAuthority.js) | Timer, stop observation, coordination | core, motionGate, source | Command/sample → state/event |
 | [controlPolicy.js](/home/vistar/projects/ROBOT_HMI/packages/control-domain/src/controlPolicy.js) | Ngưỡng và guard pure | UI, core, authority | Snapshot/clock → allowed/reasons |
 | [mockRosAdapter.js](/home/vistar/projects/ROBOT_HMI/backend/src/ros/mockRosAdapter.js) | Nguồn mô phỏng robot hiện tại | mockMotionSource, mockMappingSource | Command → mock observations |
-| [rosGridToSnapshot.js](/home/vistar/projects/ROBOT_HMI/backend/src/ros/rosGridToSnapshot.js) | Bộ đổi DTO ROS grid có kiểm giới hạn | contracts | Message ROS → snapshot; chưa subscribe ROS |
+| [occupancy_map_worker.py](/home/vistar/projects/ROBOT_HMI/backend/src/ros/occupancy_map_worker.py) | Subscriber ROS → PNG/hash | rclpy, rosMapService | Hai QoS /map, giới hạn cell và dedup revision |
 | [mapGridService.js](/home/vistar/projects/ROBOT_HMI/backend/src/services/mapGridService.js) | Saved/live grid và subscription | adapter, persistence, registry | Context → grid/events |
 | [mapPersistence.js](/home/vistar/projects/ROBOT_HMI/backend/src/db/mapPersistence.js) | Lưu revision/job và recovery | assetStore, PostgreSQL | Grid/YAML → ready revision |
 | [assetStore.js](/home/vistar/projects/ROBOT_HMI/backend/src/storage/assetStore.js) | Hash, staging, fsync, atomic link | filesystem | Bytes → storageKey/hash |
@@ -158,7 +160,7 @@ Các ô liên kết đều trỏ tới file thật trên Ubuntu. “Kết nối�
 | [whepReader.js](/home/vistar/projects/ROBOT_HMI/frontend/src/clients/whepReader.js) | SDP, ICE, close WHEP | MediaMTX, RTCPeerConnection | URL/grant → MediaStream |
 | [cameraStreamClient.js](/home/vistar/projects/ROBOT_HMI/frontend/src/clients/cameraStreamClient.js) | Playback, frame callback, cleanup | WHEP reader + video DOM | Descriptor → frame/error callbacks |
 | [CameraPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/CameraPanel.jsx) | React lifecycle của một camera | RobotClient, stream client | Props → video + callback |
-| [MappingControlPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/control/MappingControlPanel.jsx) | Camera tự chọn + joystick + lease | controlStore, domain policy | Người giữ joystick → velocity |
+| [NavigationControlPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/control/NavigationControlPanel.jsx) | Camera tự chọn + joystick + lease | controlStore, domain policy | Người giữ joystick → velocity |
 | [NavigationCameraPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/navigation/NavigationCameraPanel.jsx) | Xem camera độc lập quyền lái | CameraPanel | Chọn trước/sau → video health |
 | [mapCoordinates.js](/home/vistar/projects/ROBOT_HMI/frontend/src/utils/mapCoordinates.js) | Mét, grid, SVG; kiểm context pose | Map2D | Pose/world ↔ grid/view |
 | [occupancyToRgba.js](/home/vistar/projects/ROBOT_HMI/frontend/src/utils/occupancyToRgba.js) | Giá trị ô → màu RGBA | Raster controller | Cells → pixels |
@@ -312,7 +314,7 @@ Webhook nằm trước session middleware vì người gọi là MediaMTX, khôn
 
 [requestVideoFrameCallback](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) báo khi browser đưa frame tới compositor. Nó phù hợp hơn timer giao diện để biết có frame được trình bày. Implementation hiện không dùng metadata `captureTime`; hình sensor cũ được upstream phát lại thành frame mới vẫn có thể trông “fresh” với cơ chế này. Timer 15 giây trong reader chỉ bao phủ đàm phán đến lúc áp dụng answer, không phải deadline nhận frame đầu tiên.
 
-Camera được chọn độc lập với hướng robot. A có thể xem camera trước, B xem camera sau; mỗi viewer có peer/grant riêng. NavigationCameraPanel chỉ xem; MappingControlPanel phối hợp camera với lease. Trang GestureDetection hiện có UI camera, chưa có pipeline nhận diện người/cử chỉ điều khiển robot.
+Camera được chọn độc lập với hướng robot. A có thể xem camera trước, B xem camera sau; mỗi viewer có peer/grant riêng. NavigationCameraPanel chỉ xem; NavigationControlPanel phối hợp camera với lease. NavigationCameraPanel hiển thị /gesture; route /gesture redirect Navigation, không gửi lệnh lái từ nhận diện.
 
 ### 4.7. Vì sao không gửi raw Image dạng base64 qua WebSocket?
 
@@ -339,7 +341,7 @@ Queue backend dùng ngưỡng 256 KiB app và 2 MiB map cho **mỗi frame đã s
 ```mermaid
 flowchart TD
   J[VirtualJoystick: ý định người vận hành]
-  UI[MappingControlPanel + hold controller]
+  UI[NavigationControlPanel + hold controller]
   SEND[remoteVelocitySender]
   WS[WSS /ws: teleop.velocity]
   AUTH[Session + WS subject binding]
@@ -428,13 +430,13 @@ Lease gồm owner nội bộ, ID, generation, deadline, sequence đã nhận và
 
 Grid là một lưới có ý nghĩa không gian: width/height ô, resolution mét/ô, origin pose và mảng ô theo hàng. Contract dự án dùng `-1=unknown`, `0=free`, `100=occupied`, giá trị giữa là mức occupancy. [Message OccupancyGrid ROS 2](https://github.com/ros2/common_interfaces/blob/jazzy/nav_msgs/msg/OccupancyGrid.msg) quy định bố trí row-major, còn diễn giải giá trị phụ thuộc ứng dụng; vì vậy adapter phải chốt encoding đúng với SLAM stack thực tế.
 
-`rosGridToSnapshot` đã có boundary kiểm frame, kích thước, `Array/Int8Array`, revision/context; nó chưa tạo node ROS hoặc subscription. `normalizeOccupancyGrid` kiểm quaternion có norm gần 1, chuyển sang roll/pitch/yaw, từ chối roll/pitch không được viewer 2D hỗ trợ, sau đó mới tạo Int8Array. Không ép dữ liệu sai thành dữ liệu có vẻ hợp lệ.
+Live ROS dùng occupancy_map_worker.py → PNG qua rosMapService; rosGridToSnapshot cũ không có caller và đã bỏ. Shared contracts vẫn giữ boundary saved-grid/mock. `normalizeOccupancyGrid` kiểm quaternion có norm gần 1, chuyển sang roll/pitch/yaw, từ chối roll/pitch không được viewer 2D hỗ trợ, sau đó mới tạo Int8Array. Không ép dữ liệu sai thành dữ liệu có vẻ hợp lệ.
 
 Nguồn hiện tại `mockMappingSource` tích phân pose từ mẫu vận tốc hợp lệ và làm lộ các ô gần robot, mô phỏng vùng lidar bán kính 25 ô trên lưới 200×160, 0.05 m/ô. Nó không chạy SLAM, không tính scan matching hay loop closure. Gap nguồn/epoch mới không được tích phân bù khoảng mất dữ liệu.
 
 ### 6.2. Raster, nén và lưu
 
-`mapGridService` phát snapshot JSON qua `/map-stream`; `outboundQueue` có giới hạn và ưu tiên grid mới nhất. **Không thấy codec nén grid server hay binary delta trong đường đang dùng.** WebSocket được tạo với `perMessageDeflate:false`.
+`mapGridService` phát snapshot JSON qua `/map-stream`; `outboundQueue` có giới hạn và ưu tiên grid mới nhất. Đây là đường saved/mock; ROS live dùng PNG đã nén trong worker Python. WebSocket được tạo với `perMessageDeflate:false`.
 
 Frontend biến mỗi ô thành RGBA trong `occupancyToRgba`, đưa vào Canvas, encode Blob qua raster runtime rồi tạo object URL cho `<image>` trong SVG. Có candidate và displayed: chỉ promote ảnh mới khi load thành công, giữ last-good khi decode lỗi; thu hồi Blob URL để tránh rò bộ nhớ. Việc tạo PNG trong browser không giảm số byte JSON grid đã truyền qua mạng.
 
@@ -460,9 +462,9 @@ Ví dụ origin `(0,0,0)`, `r=0.05`, height=160, world `(1,2)` → grid `(20,40)
 
 ## 7. ROS 2 integration: đã có và phần tiếp theo
 
-Đường camera sử dụng `rclcpp` publisher và `rclpy` subscriber trực tiếp DDS. Backend Node hiện không khai báo `rclnodejs` trong dependencies; frontend không khai báo `roslibjs`; không thấy rosbridge được nối trong runtime đang đọc. Không thêm tên các thư viện này vào sơ đồ “hiện tại” chỉ vì kế hoạch trước từng cân nhắc.
+Đường camera sử dụng `rclcpp` publisher và `rclpy` subscriber trực tiếp DDS. Backend Node dùng `ws` qua một rosbridgeGateway cho cmd_in/map_name/selected_map và status/TF. ROS /map dùng rclpy riêng. Không có rclnodejs hoặc roslibjs trong dependency.
 
-Khi nối map/pose thật, cần chọn và triển khai adapter cụ thể: ví dụ process ROS chuyển DTO có kiểm soát về backend, hoặc Node adapter dùng rclnodejs; rosbridge/roslibjs là lựa chọn khác cần thiết kế trust boundary. Browser không nên tự bỏ qua authority để publish vận tốc trực tiếp chỉ vì đọc topic được. Quyết định này chưa được thực hiện trong đợt comment.
+Browser gửi HTTP/WS qua backend có session/CSRF và authority. Từ 13/11/2026, `/selected_map` gửi tên bản đồ đúng như UI; source robot đã có subscriber nhận tên. Phần cần kiểm chứng tiếp là node đang chạy và ACK có ID. Xem readme_ros.md mục 4.2a; không nối browser trực tiếp tới rosbridge.
 
 Trình tự phù hợp để tiếp tục: chốt ROS interfaces thực tế → quan sát read-only map/odom/TF và clock → adapter normalize + tests → persistence/activation/Nav2 workflow → motor watchdog/ownership/stop evidence → thử nghiệm phần cứng có đo đạc. Camera có hình là một phần read-only của Chặng 10; chưa đủ xác nhận hoàn thành toàn bộ Chặng 9 hoặc quyền chạy robot thật.
 
@@ -484,7 +486,7 @@ Mỗi bước nên tự trả lời câu hỏi ở cột cuối trước khi đi
 | 10 | [cameraRouter.js](/home/vistar/projects/ROBOT_HMI/backend/src/routes/cameraRouter.js) → webhook trong app | `requireAuth`, descriptor route, `remoteAddress` | Cookie dùng khi xin descriptor; MediaMTX xác thực bằng gì? Proxy làm loopback check có giới hạn gì? |
 | 11 | [whepReader.js](/home/vistar/projects/ROBOT_HMI/frontend/src/clients/whepReader.js) | `connect`, `phase`, `sessionUrl`, `close` | SDP không phải frame ảnh. Vì sao phải chờ ICE và kiểm origin của Location? |
 | 12 | [cameraStreamClient.js](/home/vistar/projects/ROBOT_HMI/frontend/src/clients/cameraStreamClient.js) | `openCameraStream`, `frame`, `play`, `fail`, `close` | Có track chưa có hình. Vì sao late stream vẫn phải stop tracks? |
-| 13 | [CameraPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/CameraPanel.jsx) → NavigationCameraPanel → MappingControlPanel | effect, alive, generation, onFrame/onFailure | Callback cũ có thể về sau khi đã chọn camera mới. Cách nào loại bỏ nó? |
+| 13 | [CameraPanel.jsx](/home/vistar/projects/ROBOT_HMI/frontend/src/components/CameraPanel.jsx) → NavigationCameraPanel → NavigationControlPanel | effect, alive, generation, onFrame/onFailure | Callback cũ có thể về sau khi đã chọn camera mới. Cách nào loại bỏ nó? |
 | 14 | [normalizeOccupancyGrid](/home/vistar/projects/ROBOT_HMI/packages/contracts/src/normalizeOccupancyGrid.js) → [mapCoordinates](/home/vistar/projects/ROBOT_HMI/frontend/src/utils/mapCoordinates.js) → [raster controller](/home/vistar/projects/ROBOT_HMI/frontend/src/utils/occupancyRasterController.js) → [Map2D](/home/vistar/projects/ROBOT_HMI/frontend/src/components/map/Map2D.jsx) | quaternion, worldToSvg, candidate/displayed | Tại sao cell dùng height-1-row mà điểm dùng height-v? |
 | 15 | [controlPolicy](/home/vistar/projects/ROBOT_HMI/packages/control-domain/src/controlPolicy.js) → [controlLeaseCore](/home/vistar/projects/ROBOT_HMI/packages/control-domain/src/controlLeaseCore.js) | acquire, tick, heartbeat, send, revoke | Vì sao kiểm deadline trước command mới và xóa owner trước callback zero? |
 | 16 | [controlAuthority](/home/vistar/projects/ROBOT_HMI/packages/control-domain/src/controlAuthority.js) → [controlRouter](/home/vistar/projects/ROBOT_HMI/backend/src/control/controlRouter.js) → [authWebSockets](/home/vistar/projects/ROBOT_HMI/backend/src/auth/authWebSockets.js) → [remoteVelocitySender](/home/vistar/projects/ROBOT_HMI/frontend/src/clients/remoteVelocitySender.js) | subject binding, requestStop, observation, send | ACK/zero command có chứng minh robot dừng không? Reconnect có được replay velocity không? |

@@ -1,17 +1,17 @@
 # ROS 2 camera gateway (read-only)
 
+**Audit 2026-11-12:** [Operations quickstart](../../OPERATIONS_QUICKSTART.md) and [measured results](../../OPTIMIZATION_BASELINE.md). WHEP cleanup now deletes a same-origin session even when POST returns its Location after the viewer closed, and stops late tracks. Mock browser tests cover camera switching and unmount/logout paths; live LAN/ICE remains a deployment check.
+
 `ros_camera_gateway.py` subscribes `/image_front` and `/image_rear` with
 `BEST_EFFORT` QoS, checks `bgr8`/640×360/stride/frame ID, and keeps only the
 latest frame per camera. Two GStreamer child processes encode VP8/RTP for local
-MediaMTX. This gateway never publishes ROS commands. The backend retains
-`ROBOT_ADAPTER=mock`; real motor control is outside this integration.
+MediaMTX. This gateway never publishes ROS commands. The camera gateway itself sends no commands. Backend `ROBOT_ADAPTER=mock` does not disable the separate `/cmd_in` rosbridge publisher.
 
 ## Local startup
 
 Prerequisites: ROS 2 Jazzy and the camera node already running, GStreamer
 plugins `rawvideoparse`, `videoconvert`, `vp8enc`, `rtpvp8pay`, the Stage 9
-PostgreSQL database/user, and Node from the repository `.nvmrc`. All four
-services run on the **same Ubuntu machine**.
+PostgreSQL database/user, and Node from the repository `.nvmrc`. This camera recipe assumes all four services run on the **same Ubuntu machine**. A remote backend needs separately configured map paths/mounts; do not infer shared filesystems from ROS connectivity.
 
 From `/home/vistar/projects/ROBOT_HMI`, once:
 

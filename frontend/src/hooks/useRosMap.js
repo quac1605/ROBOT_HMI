@@ -5,15 +5,23 @@ import { stableStringify } from '../utils/stableStringify.js';
 const ROS_CONTEXT = Object.freeze({ kind: 'ros' });
 const POLL_MS = 1000;
 
-export function useRosMap(enabled = true) {
+export function useRosMap(enabled = true, scopeKey = 'default') {
   const client = useRobotClient();
-  const [metadata, setMetadata] = useState(null);
-  const [metadataError, setMetadataError] = useState(null);
-  const [imageError, setImageError] = useState(null);
+  const [metadataState, setMetadataState] = useState(null);
+  const [metadataErrorState, setMetadataErrorState] = useState(null);
+  const [imageErrorState, setImageErrorState] = useState(null);
   const [imageRetry, setImageRetry] = useState(0);
   const imageRetryTimer = useRef(null);
+  const metadata = metadataState?.scopeKey === scopeKey ? metadataState.metadata : null;
+  const lastReceivedAt = metadataState?.scopeKey === scopeKey ? metadataState.lastReceivedAt : null;
+  const metadataError = metadataErrorState?.scopeKey === scopeKey ? metadataErrorState.error : null;
+  const imageError = imageErrorState?.scopeKey === scopeKey ? imageErrorState.error : null;
   const currentRevision = metadata?.status === 'ready' ? metadata.revision : null;
-  const revisionRef = useRef(currentRevision);
+  const revisionRef = useRef(`${scopeKey}:${currentRevision}`);
+  // Arrival age/status polling must not reload an unchanged image.
+  const renderKey = metadata?.status === 'ready'
+    ? stableStringify({ revision: metadata.revision, geometry: metadata.geometry }) : null;
+  const renderMetadata = useMemo(() => renderKey ? JSON.parse(renderKey) : null, [renderKey]);
 
   useEffect(() => {
     if (!enabled || typeof client.getRosMap !== 'function') return undefined;
@@ -40,11 +48,22 @@ export function useRosMap(enabled = true) {
       try {
         const next = await client.getRosMap();
         if (!active) return;
-        setMetadata(previous => stableStringify(previous) === stableStringify(next) ? previous : next);
-        setMetadataError(null);
+        const receivedAt = performance.now();
+        setMetadataState(previous => ({
+          scopeKey,
+          metadata: previous?.scopeKey === scopeKey &&
+            stableStringify(previous.metadata) === stableStringify(next) ? previous.metadata : next,
+          // Use backend ROS arrival age, never PNG revision age. Legacy
+          // backends without this field can only report ready/unavailable.
+          lastReceivedAt: Number.isFinite(next.receivedAgeMs) && next.receivedAgeMs >= 0
+            ? receivedAt - next.receivedAgeMs
+            : next.status === 'ready' ? receivedAt
+              : previous?.scopeKey === scopeKey ? previous.lastReceivedAt : null,
+        }));
+        setMetadataErrorState(null);
       } catch (cause) {
         if (!active) return;
-        setMetadataError(cause);
+        setMetadataErrorState({ scopeKey, error: cause });
       } finally {
         inFlight = false;
         if (active && document.visibilityState !== 'hidden') {
@@ -79,33 +98,34 @@ export function useRosMap(enabled = true) {
       document.removeEventListener('visibilitychange', refreshOnVisibility);
       window.removeEventListener('focus', refreshOnFocus);
     };
-  }, [client, enabled]);
+  }, [client, enabled, scopeKey]);
 
   useEffect(() => {
-    revisionRef.current = currentRevision;
+    revisionRef.current = `${scopeKey}:${currentRevision}`;
     clearTimeout(imageRetryTimer.current);
     imageRetryTimer.current = null;
     setImageRetry(0);
-    setImageError(null);
-  }, [currentRevision]);
+    setImageErrorState(null);
+  }, [scopeKey, currentRevision]);
 
   useEffect(() => () => clearTimeout(imageRetryTimer.current), []);
 
-  const model = useMemo(() => metadata?.status === 'ready' ? {
+  const model = useMemo(() => renderMetadata ? {
     context: ROS_CONTEXT,
-    gridRevision: metadata.revision,
-    geometry: metadata.geometry,
-    objectUrl: `/api/ros-map/image?revision=${metadata.revision}&retry=${imageRetry}`,
-    token: metadata.revision,
+    gridRevision: renderMetadata.revision,
+    geometry: renderMetadata.geometry,
+    objectUrl: `/api/ros-map/image?revision=${renderMetadata.revision}&retry=${imageRetry}`,
+    token: renderMetadata.revision,
     onLoad: () => {
-      if (revisionRef.current !== metadata.revision) return;
+      if (revisionRef.current !== `${scopeKey}:${renderMetadata.revision}`) return;
       clearTimeout(imageRetryTimer.current);
       imageRetryTimer.current = null;
-      setImageError(null);
+      setImageErrorState(null);
     },
     onError: () => {
-      if (revisionRef.current !== metadata.revision) return;
-      setImageError(new Error('Không tải được ảnh PNG của /map; đang thử lại'));
+      if (revisionRef.current !== `${scopeKey}:${renderMetadata.revision}`) return;
+      setImageErrorState({ scopeKey,
+        error: new Error('Không tải được ảnh PNG của /map; đang thử lại') });
       if (!imageRetryTimer.current) {
         imageRetryTimer.current = setTimeout(() => {
           imageRetryTimer.current = null;
@@ -113,7 +133,7 @@ export function useRosMap(enabled = true) {
         }, POLL_MS);
       }
     },
-  } : null, [metadata, imageRetry]);
+  } : null, [renderMetadata, imageRetry, scopeKey]);
 
-  return { model, metadata, error: metadataError || imageError };
+  return { model, metadata, lastReceivedAt, imageError, error: metadataError || imageError };
 }

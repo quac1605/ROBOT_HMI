@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:unit": "node --test test/cmdIn.test.mjs test/rosStatus.test.mjs test/rosTfTransforms.test.mjs test/rosMapService.test.mjs test/mapPersistence.test.mjs test/mappingRosGuard.test.mjs",
+    "test:unit": "node --test test/cmdIn.test.mjs test/rosStatus.test.mjs test/rosTfTransforms.test.mjs test/rosMapService.test.mjs test/mapPersistence.test.mjs test/mappingRosGuard.test.mjs test/filesystemMapCatalog.test.mjs test/selectedMapService.test.mjs test/navigationMapRoutes.test.mjs",
     "test:ros-live": "node --test test/rosStatus.live.test.mjs"
   },
   "dependencies": {

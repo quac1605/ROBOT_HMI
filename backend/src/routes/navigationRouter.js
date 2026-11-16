@@ -4,6 +4,7 @@
  * HTTP ROUTER CHO ROUTES & MISSIONS (M8 / F8.5).
  */
 import express from 'express';
+import { z } from 'zod';
 import {
     PreviewRouteResponseSchema,
     SaveRouteResponseSchema,
@@ -24,6 +25,7 @@ export function createNavigationRouter({
     missionService,
     mappingService = null,
     cmdInService = null,
+    selectedMapService = null,
 }) {
     const router = express.Router();
 
@@ -39,6 +41,55 @@ export function createNavigationRouter({
             { code: 'MAPPING_ACTIVE_OR_UNKNOWN', status: 409 });
         if (mission?.mission) throw Object.assign(new Error('MISSION_ACTIVE_OR_UNKNOWN'),
             { code: 'MISSION_ACTIVE_OR_UNKNOWN', status: 409 });
+    }
+
+    if (selectedMapService) {
+        router.get('/navigation/maps', lifecycle.requireAuth, async (req, res, next) => {
+            try {
+                lifecycle.assertRequestSessionCurrent(req);
+                res.setHeader('Cache-Control', 'no-store');
+                res.status(200).json(await selectedMapService.listMaps());
+            } catch (err) { next(err); }
+        });
+
+        router.post('/navigation/maps/select', lifecycle.requireAuth, lifecycle.requireCsrf,
+            async (req, res, next) => {
+                try {
+                    lifecycle.assertRequestSessionCurrent(req);
+                    const { mapId } = z.object({ mapId: z.string().min(1).max(1024) }).strict().parse(req.body);
+                    await assertNoActiveRobotJob(req);
+                    const result = await selectedMapService.select(mapId,
+                        () => lifecycle.assertRequestSessionCurrent(req));
+                    lifecycle.assertRequestSessionCurrent(req);
+                    res.status(200).json(result);
+                } catch (err) {
+                    if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });
+                    next(err);
+                }
+            });
+
+        router.delete('/navigation/maps', lifecycle.requireAuth, lifecycle.requireCsrf,
+            async (req, res, next) => {
+                try {
+                    lifecycle.assertRequestSessionCurrent(req);
+                    const { mapId } = z.object({ mapId: z.string().min(1).max(1024) }).strict().parse(req.body);
+                    await assertNoActiveRobotJob(req);
+                    const result = await selectedMapService.deleteMap(mapId,
+                        () => lifecycle.assertRequestSessionCurrent(req));
+                    res.status(200).json(result);
+                } catch (err) {
+                    if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });
+                    next(err);
+                }
+            });
+
+        router.get('/navigation/maps/selection/:selectionId', lifecycle.requireAuth, (req, res, next) => {
+            try {
+                lifecycle.assertRequestSessionCurrent(req);
+                res.setHeader('Cache-Control', 'no-store');
+                res.status(200).json(selectedMapService.getSelection(req.params.selectionId));
+            } catch (err) { next(err); }
+        });
     }
 
     // 1. POST /api/routes/preview - Xem trước lộ trình

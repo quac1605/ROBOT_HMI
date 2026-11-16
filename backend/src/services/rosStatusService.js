@@ -108,6 +108,7 @@ export function createRosStatusService({
             mapPose: poseFresh && typeof frame === 'string' && frame.trim()
                 ? tf.resolvePose(pose, frame) : null,
             poseSourceUpdateAgeMs: poseAge === null ? null : Math.round(poseAge),
+            poseObservationSequence,
             // Không có Twist mới từ /cmd_vel thì giá trị hiển thị về 0.
             velocity: velocityFresh ? { ...velocity } : { ...ZERO },
             // Không bật gesture trong spec thì không ghi trường này (giữ null).

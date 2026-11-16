@@ -145,6 +145,22 @@ export const API_MANIFEST = Object.freeze({
   // ==========================================
   // 5. ROUTES & MISSIONS (NAVIGATION)
   // ==========================================
+  listRobotMaps: Object.freeze({
+    type: 'http', method: 'GET', path: '/api/navigation/maps', successStatus: 200,
+    description: 'Danh mục YAML/ảnh bản đồ thực trên filesystem backend; độc lập với SQL maps.',
+  }),
+  selectRobotMap: Object.freeze({
+    type: 'http', method: 'POST', path: '/api/navigation/maps/select', successStatus: 200,
+    description: 'Kiểm tra lại bản đồ rồi gửi đúng tên hiển thị trên UI qua /selected_map (std_msgs/msg/String).',
+  }),
+  deleteRobotMap: Object.freeze({
+    type: 'http', method: 'DELETE', path: '/api/navigation/maps', successStatus: 200,
+    description: 'Xóa bộ file bản đồ theo ID trong catalog; yêu cầu đăng nhập và CSRF, giữ nguyên SQL.',
+  }),
+  getRobotMapSelection: Object.freeze({
+    type: 'http', method: 'GET', path: '/api/navigation/maps/selection/:selectionId', successStatus: 200,
+    description: 'Theo dõi /map mới khớp nội dung YAML/PGM và /odom mới; không phải ACK của robot.',
+  }),
   previewRoute: Object.freeze({
     type: 'http',
     method: 'POST',

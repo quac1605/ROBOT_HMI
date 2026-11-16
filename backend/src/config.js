@@ -36,6 +36,9 @@ const ConfigShape = z.object({
     ROS_MAP_ENABLED: z.enum(['true', 'false']).default('false'),
     ROS_MAP_SETUP: z.string().regex(/^\/opt\/ros\/[a-z0-9]+\/setup\.bash$/)
         .default('/opt/ros/jazzy/setup.bash'),
+    // Backend-readable catalog; mount/sync the robot's files on another machine.
+    // /selected_map sends the catalog name, not a filesystem path.
+    MAP_CATALOG_ROOT: z.string().startsWith('/').default('/home/vistar/ket_qua_g3/ban_do'),
 });
 
 // Chuỗi secret ví dụ đã xuất hiện trong tài liệu thiết kế (phải chặn)

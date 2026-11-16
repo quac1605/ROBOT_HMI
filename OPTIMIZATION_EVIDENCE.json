@@ -1,0 +1,1836 @@
+{
+  "date": "2026-11-12",
+  "baseline": {
+    "capturedAt": "2026-11-11T08:45:22.685589+00:00",
+    "head": "44635136268ebdbdf1495f1be735a6f841d2002a",
+    "branch": "codex/combine-total",
+    "gitStatus": " M HUONG_DAN_CAI_DAT_MAY_TIN_MOI.md\n M HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md\n M backend/.env.example\n M backend/package.json\n M backend/src/app.js\n M backend/src/config.js\n M backend/src/ros/occupancy_map_worker.py\n M backend/src/ros/rosMapService.js\n M backend/src/ros/rosbridgeGateway.js\n M backend/src/routes/navigationRouter.js\n M backend/src/runtime.js\n M backend/src/services/cmdInService.js\n M backend/src/services/rosStatusService.js\n M backend/test/cmdIn.test.mjs\n M backend/test/mappingRosGuard.test.mjs\n M backend/test/rosMapService.test.mjs\n M backend/test/test_occupancy_map_worker.py\n M frontend/src/clients/httpWsRobotClient.js\n M frontend/src/clients/mockRobotClient.js\n M frontend/src/components/navigation/RosNavigationWorkspace.jsx\n M frontend/src/components/status/RobotStatusCard.jsx\n M frontend/src/hooks/useRosMap.js\n M frontend/src/pages/NavigationPage.jsx\n M packages/contracts/src/apiManifest.js\n M packages/contracts/src/robotState.js\n M readme_ros.md\n?? backend/src/services/filesystemMapCatalog.js\n?? backend/src/services/mapContentHash.js\n?? backend/src/services/selectedMapService.js\n?? backend/test/filesystemMapCatalog.test.mjs\n?? backend/test/navigationMapRoutes.test.mjs\n?? backend/test/selectedMapService.test.mjs\n?? docs/test/browser/navigationRobotMapSelection.spec.js\n"
+  },
+  "baselineFileCount": 351,
+  "baselineManifestSha256": "ced1e45951b0d4da9ca772bb2398de392c4f52338dab4c4e6ba61d152f159919",
+  "changesAgainstWorkingTreeBaseline": [
+    {
+      "path": "backend/src/services/filesystemMapCatalog.js",
+      "action": "modified",
+      "beforeSha256": "81b01710c8500292b32616de9481dd75d87d6c6460600e6c98c5929367a2c8d4",
+      "afterSha256": "666f7bf0d206ad03a4be9630ad45e408dc01ef1fb2f1c79eea627a07d5dd6d89"
+    },
+    {
+      "path": "backend/test/filesystemMapCatalog.test.mjs",
+      "action": "modified",
+      "beforeSha256": "61c58b69d2a36658ed34e3cc266fab48e6c19e52d462ffbaa6d405f5ed2862d5",
+      "afterSha256": "0a4d2cbd5c3ff53889a098c11e6cfe4b68e81076d6e5ff64c3d93bbbf95582a5"
+    },
+    {
+      "path": "docs/test/browser/navigationRobotMapSelection.spec.js",
+      "action": "modified",
+      "beforeSha256": "27e172d79610fc9b605d9d794c0a963d22d56abdecf3ee459d8cc246bffe2855",
+      "afterSha256": "eda1c232d3375bb4894ddda47bb117c40e349bf8c47a2b1765838eaf62de42ff"
+    },
+    {
+      "path": "CLAUDE.md",
+      "action": "modified",
+      "beforeSha256": "29102a75b5cf7473d74aca6ea9ad9bef18d279c8f986ebfd149ad64c50d339bf",
+      "afterSha256": "961ff793ccc17335789551e31230d5eb061834cfe314649702bbed08d0915ae2"
+    },
+    {
+      "path": "HUONG_DAN_CAI_DAT_MAY_TIN_MOI.md",
+      "action": "modified",
+      "beforeSha256": "1e5de89e2ba2fa8460b76813c032d0e5d639b1084a31b76354709f81307eaa56",
+      "afterSha256": "a953edb8525daa942d3d8d858780cef739048aa37f08a6998a62123303e7b099"
+    },
+    {
+      "path": "HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md",
+      "action": "modified",
+      "beforeSha256": "434018c654e8f6520ac2592e1712ab1f03e3721bace510f6b5b80c601e0103c6",
+      "afterSha256": "e5202b435fee1b4892a94363032d3d122a474fbe9c7552d5d148e56a9f420094"
+    },
+    {
+      "path": "ONBOARDING_SYSTEM_ARCHITECTURE_GUIDE.md",
+      "action": "modified",
+      "beforeSha256": "24a3c0c8ff25612402a6fe9bdd37957bf74532908452c80fec652f440188f427",
+      "afterSha256": "1dffb03550679278bd9acb51c11678531c2ba7d0b105ff9dae8043c748328ac2"
+    },
+    {
+      "path": "OPTIMIZATION_BASELINE.md",
+      "action": "modified",
+      "beforeSha256": "064f63add40a412e0e2d898f90b5664040f0172318ad6b47e8ef46c0365f4e22",
+      "afterSha256": "be040aad0131b476307703d9b7197ffd9cb9fbce3bb5520890e73acf31e24d27"
+    },
+    {
+      "path": "backend/src/ros/rosGridToSnapshot.js",
+      "action": "deleted",
+      "beforeSha256": "831ab8d2514eb6e8831879a7f87d11ddf64395d0077398e829e2b0b5181035aa"
+    },
+    {
+      "path": "backend/src/ros/rosbridgeGateway.js",
+      "action": "modified",
+      "beforeSha256": "d25f433d614dee1c3cbc3e343e76cba1037a4be9cadd6391c1e3643cddd3a8a4",
+      "afterSha256": "ff7f9662490189d7fd4f3bc7e6e14c097b56e7249f62e7b9e6ef31553f02d846"
+    },
+    {
+      "path": "frontend/README.md",
+      "action": "modified",
+      "beforeSha256": "cbaf766d344a794c1c309e0949fa8f58c73e0ce367463a48a048f45147a81479",
+      "afterSha256": "5a8b888373bbf085134cd0096c471ce1019941cb07989673536f58928471a3ec"
+    },
+    {
+      "path": "frontend/package-lock.json",
+      "action": "modified",
+      "beforeSha256": "183c0bd219d9a362387c2a1203038976c30e5909a5a73ae5850875e402692c62",
+      "afterSha256": "8b43a8f4e14ee6d73395771a2b21d668dab5fb6f721d3d530f544a0a612c8dee"
+    },
+    {
+      "path": "frontend/package.json",
+      "action": "modified",
+      "beforeSha256": "cbcc67cbda6fc8b7c6ce8d7e09344109fdedd2ce70e0c2bd518c418c93c29418",
+      "afterSha256": "3436332efe24f02795d95d434876d5de1af302577aa4bd0064199b4bddeb37c6"
+    },
+    {
+      "path": "frontend/src/App.css",
+      "action": "deleted",
+      "beforeSha256": "6e25a776d3e8102da5bacb3cb99f4a5fc662a2e01e6143140671a556d28c3d5c"
+    },
+    {
+      "path": "frontend/src/assets/hero.png",
+      "action": "deleted",
+      "beforeSha256": "881ffbcaafc212e49addad08846a5b82761355fa20624253af3477ba33262c5c"
+    },
+    {
+      "path": "frontend/src/assets/react.svg",
+      "action": "deleted",
+      "beforeSha256": "35ef61ed53b323ae94a16a8ec659b3d0af3880698791133f23b084085ab1c2e5"
+    },
+    {
+      "path": "frontend/src/assets/vite.svg",
+      "action": "deleted",
+      "beforeSha256": "5be21acd42eb7b896e517f4e0f0f11eb5c5d9e54fbbcebe9453f033008fcca6f"
+    },
+    {
+      "path": "frontend/src/clients/whepReader.js",
+      "action": "modified",
+      "beforeSha256": "ca54b80388d4e37620d4498f5d6bf48d6a7c677652532bb9ebfd2331a8900c5c",
+      "afterSha256": "6b961b253f577786d19c4a12420edc7ceb4f1dadb9ba6131d8ae58f66e2a201c"
+    },
+    {
+      "path": "frontend/src/components/MappingOperationCoordinator.jsx",
+      "action": "deleted",
+      "beforeSha256": "486064f7d64a5509df7c0356eea0f41fa1c38f06dbca20108c06dd3e41ccf2c6"
+    },
+    {
+      "path": "frontend/src/components/control/MappingControlPanel.jsx",
+      "action": "deleted",
+      "beforeSha256": "899da6662e5f4eaf91959a9621050d817f00cf6621f21c01e8a20c0b9c439288"
+    },
+    {
+      "path": "frontend/src/components/layout/AppShell.jsx",
+      "action": "modified",
+      "beforeSha256": "9a5b6d7d5f3f51d0ce31f13b48ec21539ffa61f132b48dfb476cacb8bc3080a3",
+      "afterSha256": "862c0dfa9d8280a86745564a3d4b8f2c9e132da2ee17926b60d262a42edbff5e",
+      "attribution": "Concurrent label change observed during audit; preserved, not attributed to optimization."
+    },
+    {
+      "path": "frontend/src/components/navigation/NavigationLegend.jsx",
+      "action": "deleted",
+      "beforeSha256": "2e5e5b57d5c5f16a8a6b6ea9512338fea948a69b13361af23442dcf12e95d35d"
+    },
+    {
+      "path": "frontend/src/pages/GestureDetectionPage.jsx",
+      "action": "deleted",
+      "beforeSha256": "18ad5ccfa093a4381564db98609e96a328b817a709af4933fc75220071877a70"
+    },
+    {
+      "path": "frontend/src/pages/NavigationPage.jsx",
+      "action": "modified",
+      "beforeSha256": "48f2b7060713e203ad6ee65599c028b28d0dda445ff1650690a97a02a5be11ff",
+      "afterSha256": "aad34b492e34f012ef41e1f24a832d2b0e2cf56a72c90670f83c2a12e73e8f30"
+    },
+    {
+      "path": "frontend/src/utils/sketchToWaypoints.js",
+      "action": "deleted",
+      "beforeSha256": "8997568486558995d9d8129c79881305cc0508e9b659dd283b3569eb1736f578"
+    },
+    {
+      "path": "frontend/src/utils/stopObservation.js",
+      "action": "deleted",
+      "beforeSha256": "3db10f5c78f2652c2c0d480b13cb6950ff876c1ffb8fb6ad8dc30f6d32e1e10b"
+    },
+    {
+      "path": "frontend/test/navigationDataLoading.browser.js",
+      "action": "modified",
+      "beforeSha256": "9805deee3649adc286766093fa78eb60483f5439b2daefaabbb13370f1002029",
+      "afterSha256": "2145a7d6fa809144a0f75dbbfb6068fe57368675e8d04d8982e94c1c5675886d"
+    },
+    {
+      "path": "package-lock.json",
+      "action": "deleted",
+      "beforeSha256": "5412e7075a35f542147fed6b68c8f586180a3274a2685bba373c38c8a22a819d"
+    },
+    {
+      "path": "readme_ros.md",
+      "action": "modified",
+      "beforeSha256": "6237d23abed7bb5dc665ef33d992942d49d0bc67440fdf26be5036cad4363714",
+      "afterSha256": "8724501d9d89d2587f0ce663f3e02d657654558737fd06591037cf78c9cc578c"
+    },
+    {
+      "path": "tools/ros-camera/README.md",
+      "action": "modified",
+      "beforeSha256": "d73011d332ecd26319c6b8417349a241234a8ec4b130f29e6fc93bf816664891",
+      "afterSha256": "b5cc5d3e7d0a755afbc0a4ae4dfcbe12718b96b3fde8472ff1b3a0b38f242a8d"
+    },
+    {
+      "path": "tools/ros-map/README.md",
+      "action": "modified",
+      "beforeSha256": "2810f5e453275130e1b568a6754e8867313408505baf483db7fbf527f7f308e2",
+      "afterSha256": "c3b51b00271cbb4202e3fbbf59d85e42764be1b446f20347661b35090c176646"
+    },
+    {
+      "path": "tools/run_hmi_lan.sh",
+      "action": "modified",
+      "beforeSha256": "5265b27e6795f9661ff7c3c1a53035ecbf16730912ab20bdc01009157eb778ae",
+      "afterSha256": "560d1ba690f3b7f83606196fc512aa3459dd5ac3cb238f305c546a05dd21bfd5"
+    }
+  ],
+  "environment": {
+    "node": "22.23.3",
+    "npm": "10.9.9",
+    "python": "3.12.3",
+    "cpu": "Intel Core Ultra 5 125U",
+    "logicalCpus": 14,
+    "kernel": "Linux 7.0.0-42-generic x86_64",
+    "timingCaveat": "warm caches, variable CPU scheduling/frequency; no hardware ROS/DB integration"
+  },
+  "mapBenchmarks": [
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 55.4949,
+          "cpuMs": 124.814
+        },
+        {
+          "ms": 44.148589999999984,
+          "cpuMs": 105.091
+        },
+        {
+          "ms": 37.187033000000014,
+          "cpuMs": 113.541
+        },
+        {
+          "ms": 35.34889800000002,
+          "cpuMs": 109.598
+        },
+        {
+          "ms": 40.273506,
+          "cpuMs": 146.402
+        },
+        {
+          "ms": 40.638103,
+          "cpuMs": 68.031
+        },
+        {
+          "ms": 38.866217000000006,
+          "cpuMs": 140.219
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 72536064,
+        "heapTotal": 16883712,
+        "heapUsed": 9324512,
+        "external": 2252707,
+        "arrayBuffers": 267936
+      },
+      "maxRssKiB": 73056,
+      "stage": "before",
+      "run": 0
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 39.76383899999999,
+          "cpuMs": 46.771
+        },
+        {
+          "ms": 31.54165899999998,
+          "cpuMs": 36.533
+        },
+        {
+          "ms": 26.91440800000001,
+          "cpuMs": 29.256
+        },
+        {
+          "ms": 28.292662000000007,
+          "cpuMs": 35.328
+        },
+        {
+          "ms": 24.598798999999985,
+          "cpuMs": 26.923
+        },
+        {
+          "ms": 27.29826700000001,
+          "cpuMs": 33.865
+        },
+        {
+          "ms": 25.46994699999999,
+          "cpuMs": 27.725
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 109969408,
+        "heapTotal": 11640832,
+        "heapUsed": 6452368,
+        "external": 38016401,
+        "arrayBuffers": 36031630
+      },
+      "maxRssKiB": 107392,
+      "stage": "before",
+      "run": 0
+    },
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 34.313657999999975,
+          "cpuMs": 121.765
+        },
+        {
+          "ms": 41.244226,
+          "cpuMs": 98.368
+        },
+        {
+          "ms": 36.26537999999999,
+          "cpuMs": 111.691
+        },
+        {
+          "ms": 28.551300000000026,
+          "cpuMs": 106.808
+        },
+        {
+          "ms": 30.872814000000005,
+          "cpuMs": 87.725
+        },
+        {
+          "ms": 42.096721,
+          "cpuMs": 123.417
+        },
+        {
+          "ms": 31.701573999999994,
+          "cpuMs": 111.677
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 72990720,
+        "heapTotal": 17145856,
+        "heapUsed": 8817944,
+        "external": 2248586,
+        "arrayBuffers": 263815
+      },
+      "maxRssKiB": 73404,
+      "stage": "after",
+      "run": 0
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 24.346645999999993,
+          "cpuMs": 29.743
+        },
+        {
+          "ms": 25.014297999999997,
+          "cpuMs": 31.066
+        },
+        {
+          "ms": 21.361887999999993,
+          "cpuMs": 23.797
+        },
+        {
+          "ms": 26.38893999999999,
+          "cpuMs": 33.962
+        },
+        {
+          "ms": 34.976868000000024,
+          "cpuMs": 41.959
+        },
+        {
+          "ms": 21.837443000000007,
+          "cpuMs": 24.652
+        },
+        {
+          "ms": 25.443452999999977,
+          "cpuMs": 33.236
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 99201024,
+        "heapTotal": 11378688,
+        "heapUsed": 6451808,
+        "external": 26016401,
+        "arrayBuffers": 24031630
+      },
+      "maxRssKiB": 96876,
+      "stage": "after",
+      "run": 0
+    },
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 43.754006000000004,
+          "cpuMs": 122.311
+        },
+        {
+          "ms": 47.469425,
+          "cpuMs": 104.28
+        },
+        {
+          "ms": 41.98843000000002,
+          "cpuMs": 124.2
+        },
+        {
+          "ms": 44.75208699999996,
+          "cpuMs": 128.048
+        },
+        {
+          "ms": 37.716372000000035,
+          "cpuMs": 117.892
+        },
+        {
+          "ms": 33.48457199999996,
+          "cpuMs": 89.52
+        },
+        {
+          "ms": 40.168087000000014,
+          "cpuMs": 135.657
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 70012928,
+        "heapTotal": 16621568,
+        "heapUsed": 9151136,
+        "external": 2097736,
+        "arrayBuffers": 112965
+      },
+      "maxRssKiB": 72084,
+      "stage": "before",
+      "run": 1
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 26.655699999999996,
+          "cpuMs": 32.047
+        },
+        {
+          "ms": 30.913787000000013,
+          "cpuMs": 36.222
+        },
+        {
+          "ms": 25.13297,
+          "cpuMs": 27.101
+        },
+        {
+          "ms": 29.441204,
+          "cpuMs": 38.793
+        },
+        {
+          "ms": 23.872777000000013,
+          "cpuMs": 26.43
+        },
+        {
+          "ms": 29.61296200000004,
+          "cpuMs": 39.161
+        },
+        {
+          "ms": 26.402409999999975,
+          "cpuMs": 28.705
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 111656960,
+        "heapTotal": 11378688,
+        "heapUsed": 6452400,
+        "external": 38016401,
+        "arrayBuffers": 36031630
+      },
+      "maxRssKiB": 109040,
+      "stage": "before",
+      "run": 1
+    },
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 46.778896,
+          "cpuMs": 109.016
+        },
+        {
+          "ms": 30.48622900000001,
+          "cpuMs": 98.722
+        },
+        {
+          "ms": 27.873021000000023,
+          "cpuMs": 107.872
+        },
+        {
+          "ms": 29.65411100000003,
+          "cpuMs": 80.038
+        },
+        {
+          "ms": 33.07167099999998,
+          "cpuMs": 119.031
+        },
+        {
+          "ms": 25.995728999999983,
+          "cpuMs": 77.906
+        },
+        {
+          "ms": 38.595230000000015,
+          "cpuMs": 135.242
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 72425472,
+        "heapTotal": 16883712,
+        "heapUsed": 8937560,
+        "external": 2253282,
+        "arrayBuffers": 268511
+      },
+      "maxRssKiB": 73536,
+      "stage": "after",
+      "run": 1
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 25.386893,
+          "cpuMs": 31.722
+        },
+        {
+          "ms": 22.801806999999997,
+          "cpuMs": 29.462
+        },
+        {
+          "ms": 21.26567799999998,
+          "cpuMs": 23.92
+        },
+        {
+          "ms": 28.315080000000023,
+          "cpuMs": 34.968
+        },
+        {
+          "ms": 26.15819000000002,
+          "cpuMs": 34.838
+        },
+        {
+          "ms": 22.028640000000024,
+          "cpuMs": 23.945
+        },
+        {
+          "ms": 26.974698000000046,
+          "cpuMs": 35.283
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 98955264,
+        "heapTotal": 11378688,
+        "heapUsed": 6450784,
+        "external": 26016401,
+        "arrayBuffers": 24031630
+      },
+      "maxRssKiB": 96636,
+      "stage": "after",
+      "run": 1
+    },
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 41.576156000000026,
+          "cpuMs": 124.399
+        },
+        {
+          "ms": 41.18463800000001,
+          "cpuMs": 123.742
+        },
+        {
+          "ms": 40.20954600000002,
+          "cpuMs": 124.633
+        },
+        {
+          "ms": 39.566978000000006,
+          "cpuMs": 131.074
+        },
+        {
+          "ms": 41.643461,
+          "cpuMs": 147.024
+        },
+        {
+          "ms": 40.02538400000003,
+          "cpuMs": 76.406
+        },
+        {
+          "ms": 43.07700500000004,
+          "cpuMs": 149.382
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 70520832,
+        "heapTotal": 16883712,
+        "heapUsed": 9357256,
+        "external": 2108635,
+        "arrayBuffers": 123864
+      },
+      "maxRssKiB": 72988,
+      "stage": "before",
+      "run": 2
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 29.312494000000015,
+          "cpuMs": 35.12
+        },
+        {
+          "ms": 30.91091,
+          "cpuMs": 36.209
+        },
+        {
+          "ms": 27.99074300000001,
+          "cpuMs": 31.129
+        },
+        {
+          "ms": 31.496072999999996,
+          "cpuMs": 42.154
+        },
+        {
+          "ms": 25.19290700000002,
+          "cpuMs": 28.145
+        },
+        {
+          "ms": 28.97474299999999,
+          "cpuMs": 37.335
+        },
+        {
+          "ms": 25.122838,
+          "cpuMs": 27.228
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 110002176,
+        "heapTotal": 11640832,
+        "heapUsed": 6452296,
+        "external": 38016401,
+        "arrayBuffers": 36031630
+      },
+      "maxRssKiB": 107424,
+      "stage": "before",
+      "run": 2
+    },
+    {
+      "scenario": "catalog",
+      "dimensions": [
+        64,
+        64
+      ],
+      "count": 128,
+      "samples": [
+        {
+          "ms": 32.533525999999995,
+          "cpuMs": 120.104
+        },
+        {
+          "ms": 28.248402,
+          "cpuMs": 93.493
+        },
+        {
+          "ms": 28.482011,
+          "cpuMs": 109.818
+        },
+        {
+          "ms": 24.945167000000026,
+          "cpuMs": 61.946
+        },
+        {
+          "ms": 38.48070799999999,
+          "cpuMs": 153.27
+        },
+        {
+          "ms": 25.637220000000013,
+          "cpuMs": 65.374
+        },
+        {
+          "ms": 35.039489,
+          "cpuMs": 143.225
+        }
+      ],
+      "result": 128,
+      "memory": {
+        "rss": 72011776,
+        "heapTotal": 16621568,
+        "heapUsed": 8960128,
+        "external": 2253482,
+        "arrayBuffers": 268711
+      },
+      "maxRssKiB": 72996,
+      "stage": "after",
+      "run": 2
+    },
+    {
+      "scenario": "hash",
+      "dimensions": [
+        4000,
+        3000
+      ],
+      "count": 1,
+      "samples": [
+        {
+          "ms": 26.209503999999995,
+          "cpuMs": 32.874
+        },
+        {
+          "ms": 23.648241000000013,
+          "cpuMs": 31.376
+        },
+        {
+          "ms": 20.866806999999994,
+          "cpuMs": 23.93
+        },
+        {
+          "ms": 24.816126999999994,
+          "cpuMs": 31.91
+        },
+        {
+          "ms": 26.447958,
+          "cpuMs": 35.364
+        },
+        {
+          "ms": 22.216420999999997,
+          "cpuMs": 24.606
+        },
+        {
+          "ms": 23.649383,
+          "cpuMs": 30.544
+        }
+      ],
+      "result": "0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb",
+      "memory": {
+        "rss": 98529280,
+        "heapTotal": 11378688,
+        "heapUsed": 6450856,
+        "external": 26016401,
+        "arrayBuffers": 24031630
+      },
+      "maxRssKiB": 96220,
+      "stage": "after",
+      "run": 2
+    }
+  ],
+  "workerBenchmarks": [
+    {
+      "cells": 12000000,
+      "pattern": "patterned",
+      "results": {
+        "new": {
+          "samples": [
+            {
+              "ms": 189.4322660009493,
+              "cpuMs": 188.34644500000002
+            },
+            {
+              "ms": 151.41269199739327,
+              "cpuMs": 151.39112799999998
+            },
+            {
+              "ms": 157.27520499785896,
+              "cpuMs": 157.20333499999995
+            },
+            {
+              "ms": 159.92832199844997,
+              "cpuMs": 159.88379400000008
+            },
+            {
+              "ms": 181.30248699890217,
+              "cpuMs": 180.93534600000004
+            },
+            {
+              "ms": 148.13455100011197,
+              "cpuMs": 148.13337299999984
+            },
+            {
+              "ms": 153.3195500014699,
+              "cpuMs": 153.33105700000016
+            }
+          ],
+          "medianMs": 157.27520499785896,
+          "pngBase64Bytes": 24092
+        },
+        "duplicate": {
+          "samples": [
+            {
+              "ms": 31.568586000503274,
+              "cpuMs": 31.56237899999992
+            },
+            {
+              "ms": 29.688619000808103,
+              "cpuMs": 29.692534999999907
+            },
+            {
+              "ms": 29.88443200229085,
+              "cpuMs": 29.88849800000004
+            },
+            {
+              "ms": 31.133477001276333,
+              "cpuMs": 31.13678899999983
+            },
+            {
+              "ms": 30.974661000072956,
+              "cpuMs": 30.97761399999999
+            },
+            {
+              "ms": 29.761189998680493,
+              "cpuMs": 29.763997999999958
+            },
+            {
+              "ms": 29.688161997910356,
+              "cpuMs": 29.691146000000003
+            }
+          ],
+          "medianMs": 29.88443200229085,
+          "pngBase64Bytes": 0
+        },
+        "after_source_lost": {
+          "samples": [
+            {
+              "ms": 149.73093000298832,
+              "cpuMs": 149.73568399999994
+            },
+            {
+              "ms": 143.4421209996799,
+              "cpuMs": 143.45223399999995
+            },
+            {
+              "ms": 140.04060499792104,
+              "cpuMs": 140.04149900000007
+            },
+            {
+              "ms": 145.18635100102983,
+              "cpuMs": 145.19554600000006
+            },
+            {
+              "ms": 146.7197940000915,
+              "cpuMs": 146.721973
+            },
+            {
+              "ms": 147.82043200102635,
+              "cpuMs": 147.8308860000004
+            },
+            {
+              "ms": 146.22789699933492,
+              "cpuMs": 146.23100600000026
+            }
+          ],
+          "medianMs": 146.22789699933492,
+          "pngBase64Bytes": 24092
+        }
+      },
+      "maxRssKiB": 47472,
+      "stage": "before"
+    },
+    {
+      "cells": 12000000,
+      "pattern": "noise",
+      "results": {
+        "new": {
+          "samples": [
+            {
+              "ms": 837.5483499985421,
+              "cpuMs": 837.067509
+            },
+            {
+              "ms": 802.1612749980704,
+              "cpuMs": 801.2471630000002
+            },
+            {
+              "ms": 843.3725909999339,
+              "cpuMs": 842.9099089999999
+            },
+            {
+              "ms": 772.512886000186,
+              "cpuMs": 771.882889
+            },
+            {
+              "ms": 817.2980330018618,
+              "cpuMs": 816.6093249999999
+            },
+            {
+              "ms": 840.5788089985435,
+              "cpuMs": 839.7818379999995
+            },
+            {
+              "ms": 787.7576310020231,
+              "cpuMs": 786.9648229999999
+            }
+          ],
+          "medianMs": 817.2980330018618,
+          "pngBase64Bytes": 13422796
+        },
+        "duplicate": {
+          "samples": [
+            {
+              "ms": 33.423762000893475,
+              "cpuMs": 33.36992100000025
+            },
+            {
+              "ms": 27.667770998959895,
+              "cpuMs": 27.670320999999554
+            },
+            {
+              "ms": 27.68487399953301,
+              "cpuMs": 27.687494000000257
+            },
+            {
+              "ms": 26.64458300205297,
+              "cpuMs": 26.603803000000426
+            },
+            {
+              "ms": 27.928569001232972,
+              "cpuMs": 27.93164800000003
+            },
+            {
+              "ms": 27.112554002087563,
+              "cpuMs": 27.075668000000164
+            },
+            {
+              "ms": 26.9088280001597,
+              "cpuMs": 26.71866699999992
+            }
+          ],
+          "medianMs": 27.667770998959895,
+          "pngBase64Bytes": 0
+        },
+        "after_source_lost": {
+          "samples": [
+            {
+              "ms": 756.5754009992816,
+              "cpuMs": 755.8822209999994
+            },
+            {
+              "ms": 792.2386130012455,
+              "cpuMs": 791.7937029999997
+            },
+            {
+              "ms": 772.1878750016913,
+              "cpuMs": 771.7600880000007
+            },
+            {
+              "ms": 776.2506979997852,
+              "cpuMs": 775.4644810000002
+            },
+            {
+              "ms": 789.9937390029663,
+              "cpuMs": 789.3650989999994
+            },
+            {
+              "ms": 751.9835509992845,
+              "cpuMs": 751.4710820000001
+            },
+            {
+              "ms": 804.2251229999238,
+              "cpuMs": 803.6795410000011
+            }
+          ],
+          "medianMs": 776.2506979997852,
+          "pngBase64Bytes": 13422796
+        }
+      },
+      "maxRssKiB": 134540,
+      "stage": "before"
+    },
+    {
+      "cells": 12000000,
+      "pattern": "patterned",
+      "results": {
+        "new": {
+          "samples": [
+            {
+              "ms": 146.41755299817305,
+              "cpuMs": 146.414761
+            },
+            {
+              "ms": 139.16103199881036,
+              "cpuMs": 139.12206099999997
+            },
+            {
+              "ms": 142.9915879998589,
+              "cpuMs": 142.81434699999994
+            },
+            {
+              "ms": 146.00419199996395,
+              "cpuMs": 145.92757500000008
+            },
+            {
+              "ms": 148.19637700202293,
+              "cpuMs": 147.97051399999995
+            },
+            {
+              "ms": 142.20589799879235,
+              "cpuMs": 141.96058599999995
+            },
+            {
+              "ms": 137.43439799873158,
+              "cpuMs": 137.28508000000005
+            }
+          ],
+          "medianMs": 142.9915879998589,
+          "pngBase64Bytes": 24092
+        },
+        "duplicate": {
+          "samples": [
+            {
+              "ms": 27.974005999567453,
+              "cpuMs": 27.978349999999928
+            },
+            {
+              "ms": 27.125132000946905,
+              "cpuMs": 27.084713000000036
+            },
+            {
+              "ms": 27.3141450015828,
+              "cpuMs": 27.23149799999991
+            },
+            {
+              "ms": 26.43062399874907,
+              "cpuMs": 26.386604000000034
+            },
+            {
+              "ms": 27.78122599920607,
+              "cpuMs": 27.741267999999984
+            },
+            {
+              "ms": 28.009962999931304,
+              "cpuMs": 27.933580000000013
+            },
+            {
+              "ms": 28.29823799766018,
+              "cpuMs": 28.261158000000066
+            }
+          ],
+          "medianMs": 27.78122599920607,
+          "pngBase64Bytes": 0
+        },
+        "after_source_lost": {
+          "samples": [
+            {
+              "ms": 141.81554600145319,
+              "cpuMs": 141.7068060000002
+            },
+            {
+              "ms": 142.0070480016875,
+              "cpuMs": 141.82221700000008
+            },
+            {
+              "ms": 142.11773300121422,
+              "cpuMs": 142.06778200000002
+            },
+            {
+              "ms": 143.64190199921723,
+              "cpuMs": 143.371347
+            },
+            {
+              "ms": 138.9376649967744,
+              "cpuMs": 138.83104200000008
+            },
+            {
+              "ms": 140.11184699847945,
+              "cpuMs": 140.037725
+            },
+            {
+              "ms": 147.40860299934866,
+              "cpuMs": 147.4175689999999
+            }
+          ],
+          "medianMs": 142.0070480016875,
+          "pngBase64Bytes": 24092
+        }
+      },
+      "maxRssKiB": 47736,
+      "stage": "after"
+    },
+    {
+      "cells": 12000000,
+      "pattern": "noise",
+      "results": {
+        "new": {
+          "samples": [
+            {
+              "ms": 836.350917998061,
+              "cpuMs": 835.5617230000001
+            },
+            {
+              "ms": 800.1273469999433,
+              "cpuMs": 799.214096
+            },
+            {
+              "ms": 842.2747420008818,
+              "cpuMs": 840.1455689999997
+            },
+            {
+              "ms": 763.5564979973424,
+              "cpuMs": 762.9763350000003
+            },
+            {
+              "ms": 764.5934760003001,
+              "cpuMs": 763.1791229999995
+            },
+            {
+              "ms": 731.9053889987117,
+              "cpuMs": 730.1933940000005
+            },
+            {
+              "ms": 818.7324080026883,
+              "cpuMs": 818.609544
+            }
+          ],
+          "medianMs": 800.1273469999433,
+          "pngBase64Bytes": 13422796
+        },
+        "duplicate": {
+          "samples": [
+            {
+              "ms": 34.031948998745065,
+              "cpuMs": 34.03589699999987
+            },
+            {
+              "ms": 28.391407999151852,
+              "cpuMs": 28.395191999999625
+            },
+            {
+              "ms": 27.814221000880934,
+              "cpuMs": 27.80647900000055
+            },
+            {
+              "ms": 27.357856000890024,
+              "cpuMs": 27.3609730000004
+            },
+            {
+              "ms": 27.228458999161376,
+              "cpuMs": 27.233198000000236
+            },
+            {
+              "ms": 26.744695998786483,
+              "cpuMs": 26.747491999999262
+            },
+            {
+              "ms": 26.931964999675984,
+              "cpuMs": 26.930272999999616
+            }
+          ],
+          "medianMs": 27.357856000890024,
+          "pngBase64Bytes": 0
+        },
+        "after_source_lost": {
+          "samples": [
+            {
+              "ms": 902.3028470001009,
+              "cpuMs": 902.315442
+            },
+            {
+              "ms": 859.7768129984615,
+              "cpuMs": 859.5484899999999
+            },
+            {
+              "ms": 726.9670880014019,
+              "cpuMs": 725.6910999999989
+            },
+            {
+              "ms": 815.7813990001159,
+              "cpuMs": 815.5013470000015
+            },
+            {
+              "ms": 822.5014620002185,
+              "cpuMs": 821.9694089999994
+            },
+            {
+              "ms": 873.2810750007047,
+              "cpuMs": 872.9175139999992
+            },
+            {
+              "ms": 784.0006650003488,
+              "cpuMs": 783.064693
+            }
+          ],
+          "medianMs": 822.5014620002185,
+          "pngBase64Bytes": 13422796
+        }
+      },
+      "maxRssKiB": 134544,
+      "stage": "after"
+    }
+  ],
+  "telemetry": {
+    "before": {
+      "scenario": "telemetry",
+      "iterations": 10000,
+      "stages": {
+        "clone": [
+          {
+            "ms": 62.24876599999999,
+            "cpuMs": 71.663
+          },
+          {
+            "ms": 57.072089000000005,
+            "cpuMs": 64.589
+          },
+          {
+            "ms": 52.648281000000054,
+            "cpuMs": 57.06
+          },
+          {
+            "ms": 48.35961299999997,
+            "cpuMs": 53.781
+          },
+          {
+            "ms": 39.37244400000009,
+            "cpuMs": 44.138
+          },
+          {
+            "ms": 42.925377000000026,
+            "cpuMs": 47.313
+          },
+          {
+            "ms": 53.89959799999997,
+            "cpuMs": 58.432
+          }
+        ],
+        "schema": [
+          {
+            "ms": 9.1185660000001,
+            "cpuMs": 15.486
+          },
+          {
+            "ms": 14.254435000000058,
+            "cpuMs": 18.04
+          },
+          {
+            "ms": 8.60032799999999,
+            "cpuMs": 12.615
+          },
+          {
+            "ms": 9.31076399999995,
+            "cpuMs": 13.272
+          },
+          {
+            "ms": 13.451049000000012,
+            "cpuMs": 17.158
+          },
+          {
+            "ms": 8.384096999999997,
+            "cpuMs": 12.342
+          },
+          {
+            "ms": 8.596710999999914,
+            "cpuMs": 12.723
+          }
+        ],
+        "json": [
+          {
+            "ms": 10.00728099999992,
+            "cpuMs": 14.248
+          },
+          {
+            "ms": 9.842853999999988,
+            "cpuMs": 13.989
+          },
+          {
+            "ms": 10.214224999999942,
+            "cpuMs": 14.17
+          },
+          {
+            "ms": 10.199602000000027,
+            "cpuMs": 14.344
+          },
+          {
+            "ms": 11.212552999999957,
+            "cpuMs": 15.76
+          },
+          {
+            "ms": 12.763883000000078,
+            "cpuMs": 17.607
+          },
+          {
+            "ms": 12.833847999999989,
+            "cpuMs": 16.913
+          }
+        ],
+        "mockUpdate4listeners": [
+          {
+            "ms": 284.10731899999996,
+            "cpuMs": 289.779
+          },
+          {
+            "ms": 269.6573900000001,
+            "cpuMs": 276.747
+          },
+          {
+            "ms": 269.93053999999984,
+            "cpuMs": 276.764
+          },
+          {
+            "ms": 264.323539,
+            "cpuMs": 270.837
+          },
+          {
+            "ms": 275.4053439999998,
+            "cpuMs": 281.344
+          },
+          {
+            "ms": 257.9336420000004,
+            "cpuMs": 264.07
+          },
+          {
+            "ms": 263.7518070000001,
+            "cpuMs": 270.508
+          }
+        ],
+        "backendUpdate4listeners": [
+          {
+            "ms": 243.23073599999998,
+            "cpuMs": 246.952
+          },
+          {
+            "ms": 266.35628700000007,
+            "cpuMs": 270.425
+          },
+          {
+            "ms": 241.63548300000002,
+            "cpuMs": 246.123
+          },
+          {
+            "ms": 256.3322440000002,
+            "cpuMs": 259.704
+          },
+          {
+            "ms": 256.12942699999985,
+            "cpuMs": 260.798
+          },
+          {
+            "ms": 237.71224600000005,
+            "cpuMs": 241.788
+          },
+          {
+            "ms": 236.27450899999985,
+            "cpuMs": 240.481
+          }
+        ]
+      },
+      "frameBytes": 484,
+      "maxRssKiB": 110576
+    },
+    "after": {
+      "scenario": "telemetry",
+      "iterations": 10000,
+      "stages": {
+        "clone": [
+          {
+            "ms": 41.18872299999998,
+            "cpuMs": 50.499
+          },
+          {
+            "ms": 51.675095,
+            "cpuMs": 59.691
+          },
+          {
+            "ms": 45.53000900000001,
+            "cpuMs": 49.001
+          },
+          {
+            "ms": 38.93874600000004,
+            "cpuMs": 42.947
+          },
+          {
+            "ms": 39.792557999999985,
+            "cpuMs": 44.019
+          },
+          {
+            "ms": 38.36689000000001,
+            "cpuMs": 42.282
+          },
+          {
+            "ms": 44.98728300000005,
+            "cpuMs": 48.788
+          }
+        ],
+        "schema": [
+          {
+            "ms": 16.729897999999935,
+            "cpuMs": 23.55
+          },
+          {
+            "ms": 17.086648999999966,
+            "cpuMs": 21.289
+          },
+          {
+            "ms": 17.61211400000002,
+            "cpuMs": 22.384
+          },
+          {
+            "ms": 9.68060300000002,
+            "cpuMs": 14.335
+          },
+          {
+            "ms": 10.237013999999931,
+            "cpuMs": 14.517
+          },
+          {
+            "ms": 18.466391000000044,
+            "cpuMs": 22.93
+          },
+          {
+            "ms": 17.821596,
+            "cpuMs": 22.527
+          }
+        ],
+        "json": [
+          {
+            "ms": 10.184899000000087,
+            "cpuMs": 13.831
+          },
+          {
+            "ms": 11.402123999999958,
+            "cpuMs": 15.582
+          },
+          {
+            "ms": 11.244032000000061,
+            "cpuMs": 15.291
+          },
+          {
+            "ms": 11.468313999999964,
+            "cpuMs": 16.206
+          },
+          {
+            "ms": 11.370656000000054,
+            "cpuMs": 15.324
+          },
+          {
+            "ms": 9.729197999999997,
+            "cpuMs": 13.879
+          },
+          {
+            "ms": 12.844656999999984,
+            "cpuMs": 17.129
+          }
+        ],
+        "mockUpdate4listeners": [
+          {
+            "ms": 265.03752600000007,
+            "cpuMs": 271.276
+          },
+          {
+            "ms": 276.99773000000005,
+            "cpuMs": 283.182
+          },
+          {
+            "ms": 269.5966290000001,
+            "cpuMs": 275.556
+          },
+          {
+            "ms": 269.244197,
+            "cpuMs": 275.404
+          },
+          {
+            "ms": 275.77849400000014,
+            "cpuMs": 281.062
+          },
+          {
+            "ms": 279.426234,
+            "cpuMs": 284.848
+          },
+          {
+            "ms": 255.9851190000004,
+            "cpuMs": 262.414
+          }
+        ],
+        "backendUpdate4listeners": [
+          {
+            "ms": 241.61541899999975,
+            "cpuMs": 245.987
+          },
+          {
+            "ms": 241.937097,
+            "cpuMs": 246.008
+          },
+          {
+            "ms": 239.80116000000044,
+            "cpuMs": 244.17
+          },
+          {
+            "ms": 246.89018000000033,
+            "cpuMs": 250.773
+          },
+          {
+            "ms": 243.56926099999964,
+            "cpuMs": 247.728
+          },
+          {
+            "ms": 247.95390600000064,
+            "cpuMs": 251.6
+          },
+          {
+            "ms": 264.2329089999994,
+            "cpuMs": 268.751
+          }
+        ]
+      },
+      "frameBytes": 484,
+      "maxRssKiB": 112212
+    }
+  },
+  "browser": {
+    "before": {
+      "rendersFor40TelemetryUpdates": 96,
+      "initial": {
+        "selection": 2,
+        "metadata": 1,
+        "images": 0
+      },
+      "visible15s": {
+        "selection": 15,
+        "metadata": 15
+      },
+      "hidden6s": {
+        "selection": 6,
+        "metadata": 0
+      },
+      "images": 1
+    },
+    "after": {
+      "rendersFor40TelemetryUpdates": 0,
+      "initial": {
+        "selection": 2,
+        "metadata": 1,
+        "images": 0
+      },
+      "visible15s": {
+        "selection": 3,
+        "metadata": 15
+      },
+      "hidden6s": {
+        "selection": 0,
+        "metadata": 0
+      },
+      "images": 1
+    }
+  },
+  "buildTimes": [
+    {
+      "stage": "before",
+      "mode": "mock",
+      "run": 0,
+      "seconds": 0.4942283169998518,
+      "exit": 0
+    },
+    {
+      "stage": "before",
+      "mode": "remote",
+      "run": 0,
+      "seconds": 0.5087650999998914,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "mock",
+      "run": 0,
+      "seconds": 0.5232210279998526,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "remote",
+      "run": 0,
+      "seconds": 0.49118328200006545,
+      "exit": 0
+    },
+    {
+      "stage": "before",
+      "mode": "mock",
+      "run": 1,
+      "seconds": 0.5069767269999375,
+      "exit": 0
+    },
+    {
+      "stage": "before",
+      "mode": "remote",
+      "run": 1,
+      "seconds": 0.49990951199993106,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "mock",
+      "run": 1,
+      "seconds": 0.5555917330000284,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "remote",
+      "run": 1,
+      "seconds": 0.5068883609999375,
+      "exit": 0
+    },
+    {
+      "stage": "before",
+      "mode": "mock",
+      "run": 2,
+      "seconds": 0.5095987119998426,
+      "exit": 0
+    },
+    {
+      "stage": "before",
+      "mode": "remote",
+      "run": 2,
+      "seconds": 0.49648556100009955,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "mock",
+      "run": 2,
+      "seconds": 0.5377277939999203,
+      "exit": 0
+    },
+    {
+      "stage": "after",
+      "mode": "remote",
+      "run": 2,
+      "seconds": 0.4957950040000014,
+      "exit": 0
+    }
+  ],
+  "bundles": [
+    {
+      "stage": "before",
+      "mode": "mock",
+      "loginJsBytes": 792002,
+      "navigationJsBytes": 959545,
+      "totalJsBytes": 959545,
+      "demoBytes": 1645706
+    },
+    {
+      "stage": "before",
+      "mode": "remote",
+      "loginJsBytes": 744698,
+      "navigationJsBytes": 912400,
+      "totalJsBytes": 912400,
+      "demoBytes": 1645706
+    },
+    {
+      "stage": "after",
+      "mode": "mock",
+      "loginJsBytes": 792084,
+      "navigationJsBytes": 960105,
+      "totalJsBytes": 960105,
+      "demoBytes": 1645706
+    },
+    {
+      "stage": "after",
+      "mode": "remote",
+      "loginJsBytes": 744780,
+      "navigationJsBytes": 912947,
+      "totalJsBytes": 912947,
+      "demoBytes": 1645706
+    }
+  ],
+  "tests": [
+    {
+      "label": "frontend-unit",
+      "tests": 10,
+      "pass": 10,
+      "fail": 0,
+      "skipped": 0,
+      "logSha256": "3f00e3eca9c40af4aeb9c2de8526e21af61aabb6463555c3de85a1a987cb54fe"
+    },
+    {
+      "label": "backend-unit",
+      "tests": 74,
+      "pass": 74,
+      "fail": 0,
+      "skipped": 0,
+      "logSha256": "0cf05ba6ab943ca55a880009cea4403f1ed4e388efc6d85d8bd68fd5cf5659fa"
+    },
+    {
+      "label": "docs-unit",
+      "tests": 216,
+      "pass": 216,
+      "fail": 0,
+      "skipped": 0,
+      "logSha256": "4769389405e050f4e0cfc817eb8244e9eda3094a42d8f97495aca55d053d3f55"
+    },
+    {
+      "label": "navigation-probe-final",
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0,
+      "logSha256": "31729fc4d1bef54588e960eadd9cf5955c9ff7d28f79cb3c4e96d340cef4d7d6"
+    },
+    {
+      "label": "lint",
+      "exit": 0,
+      "scope": "frontend src/tooling and two shared src; not backend/tests"
+    },
+    {
+      "label": "python",
+      "tests": 3,
+      "passCount": 3
+    },
+    {
+      "label": "chromium",
+      "uniqueTests": 84,
+      "firstRunPassed": 83,
+      "firstRunEnvironmentFailures": 1,
+      "recheckPassed": 4,
+      "environmentError": "504 Outdated Optimize Dep; two Vite roots temporarily shared node_modules cache"
+    },
+    {
+      "label": "bash syntax",
+      "exit": 0
+    }
+  ],
+  "cleanInstalls": [
+    {
+      "package": "packages/contracts",
+      "exit": 0,
+      "seconds": 0.4976407949999384
+    },
+    {
+      "package": "packages/control-domain",
+      "exit": 0,
+      "seconds": 0.22704943799999455
+    },
+    {
+      "package": "backend",
+      "exit": 0,
+      "seconds": 0.7569063509999978
+    },
+    {
+      "package": "frontend",
+      "exit": 0,
+      "seconds": 1.6231820680000055
+    }
+  ],
+  "database": "No DB actions or schema edits; migrations byte-identical to baseline.",
+  "limits": [
+    "No physical robot/ROS/MediaMTX/LAN exercise",
+    "No user PostgreSQL data read/mutation or live DB benchmark",
+    "Baseline separate Mapping probe had stale wording; reproduced then assertion updated, retained grid/sub/raster assertions",
+    "Build initial batches varied due host load; paired measurements are authoritative; no build speedup claim"
+  ],
+  "newDeliverables": [
+    {
+      "path": "CODEBASE_OPTIMIZATION_AUDIT.md",
+      "sha256": "2afc13963578175a2110cd9281ec66107e751d26481cc8ac155eed8aba8f686b"
+    },
+    {
+      "path": "DEPENDENCY_AUDIT.md",
+      "sha256": "e063589de7fbc474785235f1022c2f9ed9d5ddfbd4b8bebf06443f0338868a15"
+    },
+    {
+      "path": "DEPENDENCY_INVENTORY.json",
+      "sha256": "bdab8a454e2954328b257a857aa203dc6efde4fa79cba6821a82fd5918102db7"
+    },
+    {
+      "path": "OPERATIONS_QUICKSTART.md",
+      "sha256": "5641939a475ce71ebbcfdfc01de3a1a1cc9b8c8bd6270995da0bab94abd52d03"
+    },
+    {
+      "path": "OPTIMIZATION_REMOVED_FILES.json",
+      "sha256": "66b991b18a7766dc47acf66bb461e8f16bf080e498b8397a154faca2fbeea863"
+    },
+    {
+      "path": "docs/test/scripts/benchmark_navigation.mjs",
+      "sha256": "270cd0fd96e21c48d390b011dc862fa31c3a1624936e33412482af3df2d3ccfc"
+    },
+    {
+      "path": "docs/test/scripts/benchmark_occupancy.py",
+      "sha256": "0e373eb4f52b7367286057cd079321dca2546aff7e008a15b5d7a0224fcc3dab"
+    },
+    {
+      "path": "docs/test/scripts/benchmark_optimization.mjs",
+      "sha256": "c1f4398b58b48d2aeb5ee4272022203885bd4910bf0c013d1a846b40a9be47a0"
+    },
+    {
+      "path": "docs/test/scripts/dependency_inventory.py",
+      "sha256": "77a112cd5363befe7767c202401e92ac3bfb4441c296c9302a1cb03bc13ee1a4"
+    },
+    {
+      "path": "frontend/test/whepReader.mjs",
+      "sha256": "a526decaf7fa90e65616cced632ed8a688f7448a28e3ebe0ea6ef735b2682735"
+    }
+  ]
+}

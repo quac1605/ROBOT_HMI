@@ -234,6 +234,7 @@ export function createApp({
                 missionService: robotRuntime.missionService,
                 mappingService: robotRuntime.mappingService,
                 cmdInService: robotRuntime.cmdInService,
+                selectedMapService: robotRuntime.selectedMapService,
             });
             app.use('/api', navigationRouter);
         }
@@ -292,6 +293,9 @@ export function createApp({
             'READY_MAP_IMMUTABLE', 'IDEMPOTENCY_CONFLICT',
             'ORIGINAL_POSITION_REQUIRED', 'ORIGINAL_POSITION_DURING_MISSION',
             'TARGET_DURING_MISSION',
+            'MAP_CATALOG_NOT_FOUND', 'MAP_CATALOG_UNAVAILABLE', 'MAP_INVALID',
+            'INVALID_MAP_ID', 'MAP_SELECTION_NOT_FOUND',
+            'MAP_DELETE_FORBIDDEN', 'MAP_DELETE_CONFLICT', 'MAP_DELETE_FAILED',
         ]);
         const code = status === 503 && req.originalUrl.startsWith('/api/auth/') ? 'AUTH_UNAVAILABLE'
             : publicCodes.has(err.code) ? err.code

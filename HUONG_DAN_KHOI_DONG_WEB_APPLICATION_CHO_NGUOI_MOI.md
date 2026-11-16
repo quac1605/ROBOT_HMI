@@ -1,5 +1,7 @@
 # Khởi động ROBOT_HMI, xem camera, `/gesture`, bản đồ `/map` và vị trí `/odom` trong LAN
 
+**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi tên qua `/selected_map` và có xác nhận xóa map; SQL lịch sử vẫn được giữ. Đợt này không thêm migration.
+
 Tài liệu này dành cho người mới tiếp quản repository tại
 `/home/vistar/projects/ROBOT_HMI`. Mục tiêu của lần chạy là: mở trang HMI từ
 một máy khác trong LAN, đăng nhập bằng tài khoản đã có, xem camera trước/sau
@@ -11,13 +13,16 @@ thay đổi, kiểm lại IP trước khi chạy.
 
 > **Phạm vi an toàn:** Camera `/image_front`, `/image_rear`, bản đồ live `/map`
 > và vị trí live `/odom` là dữ liệu ROS 2 thật khi các nguồn tương ứng hoạt
-> động. Ở chế độ `remote`, nếu `/map` chưa sẵn sàng, màn hình live báo chờ/lỗi
-> thay vì dùng lưới mock. Bản đồ đã lưu được chọn riêng để xem lịch sử.
+> động. Ở chế độ `remote`, khi chưa có bản đồ đầu tiên, màn hình live báo chờ/lỗi.
+> MappingPage giữ ảnh gần nhất trong cùng phiên khi `/map` gián đoạn, cảnh báo
+> bên dưới sau 3 giây và tự phục hồi khi có dữ liệu mới. Navigation remote chờ người dùng chọn bản đồ từ
+> filesystem rồi nhận `/map` và `/odom` mới; snapshot SQL không nằm trong
+> danh sách này.
 > Backend điều khiển vẫn dùng `ROBOT_ADAPTER=mock`, nhưng khi có
 > `ROSBRIDGE_URL`, lệnh điều khiển được chấp nhận trên UI vẫn có thể được
 > publish lên `/cmd_in` thật. Thấy video, bản đồ hoặc vị trí **không** chứng
 > minh motor hay teleop phần cứng đã sẵn sàng. Có thể chọn một đích trên bản
-> đồ ROS; chọn bản đồ đã lưu để tạo tuyến và quản lý mission. Không dùng trang
+> đồ ROS sau khi chọn map từ catalog; route/mission SQL là luồng legacy riêng. Không dùng trang
 > này để thử lái robot thật; `hardwareReady` vẫn là `false`. Giá trị
 > `hardwareReady=false` **không phải khóa chặn `/cmd_in`**. Xác nhận dừng trên
 > UI và tiến trình mapping/mission hiện dựa vào mock adapter, không phải ACK
@@ -51,7 +56,7 @@ Node ROS phát /odom, /cmd_vel, /gesture, /tf, /tf_static ──> rosbridge_serv
 | ROS camera gateway | Cùng máy Ubuntu | Subscribe hai topic, kiểm metadata, mã hóa video. |
 | MediaMTX | Cùng máy Ubuntu | Nhận RTP trên loopback; cấp WebRTC video cho browser. |
 | Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_vel`, `/gesture` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
-| rosbridge_server | Cùng máy Ubuntu | Cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và phát lệnh `/cmd_in`. |
+| rosbridge_server | Cùng máy Ubuntu | Một cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và phát `/cmd_in`, `/map_name`, `/selected_map`. |
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
@@ -303,7 +308,11 @@ development đã chuẩn bị, `SESSION_SECRET` ngẫu nhiên 64–128 ký tự 
 `NODE_ENV=development`, `HOST=127.0.0.1`, `PORT=3001`,
 `ROBOT_ADAPTER=mock`, `CAMERA_MEDIA_MODE=ros`, `ROS_MAP_ENABLED=true`,
 `ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash` (hoặc để dùng mặc định Jazzy) và
-`ROSBRIDGE_URL=ws://127.0.0.1:9090`. Worker `/map` chạy độc lập với
+`ROSBRIDGE_URL=ws://127.0.0.1:9090`. Đặt `MAP_CATALOG_ROOT` tới thư mục
+`ban_do` backend đọc được, mặc định `/home/vistar/ket_qua_g3/ban_do`. Nếu tách máy,
+phải mount/sync bản đồ từ robot tới backend và giữ tên thư mục. Từ 13/11/2026,
+`/selected_map` gửi đúng tên hiển thị trên UI; `ROBOT_MAP_ROOT` không còn được dùng.
+Worker `/map` chạy độc lập với
 `ROSBRIDGE_URL`; nếu biến này trống, Navigation không nhận `/odom`. Script
 khởi động LAN ở mục 5
 sẽ ghi đè `APP_ORIGIN`, `CAMERA_WHEP_BASE_URL` và `TRUST_LOOPBACK_PROXY` theo
@@ -754,7 +763,8 @@ Không có terminal riêng cho `/map`: worker `robot_hmi_map_raster` tự khởi
 trong backend của Terminal A khi `ROS_MAP_ENABLED=true`. Backend giữ hai
 subscription `/map` ngay cả khi chưa có browser. Khi đang xem nguồn ROS và tab
 hiển thị, frontend hỏi metadata khoảng mỗi giây và tải PNG khi revision đổi;
-khi xem bản đồ đã lưu hoặc tab ẩn, polling tạm dừng và refresh khi quay lại.
+trên NavigationPage, polling chỉ bật sau khi chọn bản đồ và nhận `/map`, `/odom`
+mới. Tab ẩn tạm dừng polling và refresh khi quay lại.
 Rosbridge ở Terminal R nhận các topic
 trạng thái ROS, còn backend giữ subscription `/odom` và TF khi chưa có browser.
 
@@ -834,23 +844,30 @@ theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở
    giây hiện **Mất tín hiệu**. Sang Mapping và kiểm camera tương tự; Mapping
    không có ô trạng thái cử chỉ này. Không cần bấm joystick hoặc tạo phiên
    mapping để xem camera và cử chỉ.
-4. Navigation mặc định chọn **ROS /map (trực tiếp)**. Khi node robot phát
-   `/map`, ô bản đồ hiện lưới OccupancyGrid và tự cập nhật khi ô bản đồ đổi.
-   Ở chế độ `remote`, Mapping live cũng chỉ dùng `/map`; nếu nguồn chưa sẵn
-   sàng, hai màn hình live báo chờ/lỗi thay vì lấy lưới mock. Chọn bản đồ đã
-   lưu là chuyển sang snapshot lịch sử, không còn xem live `/map`. Có thể
-   phóng to, thu nhỏ, kéo bản đồ. Ô **Trạng thái robot** trên Navigation hiển thị
-   X, Y theo mét và góc quay theo độ từ `/odom`, kèm `frame_id`. Marker và mũi tên
-   hướng trên bản đồ ROS dùng pose đã đổi sang frame của `/map` bằng TF, hoặc
+4. Trong Navigation `remote`, mở **Bản đồ trên robot**. Danh sách do backend
+   đọc từ `MAP_CATALOG_ROOT`; chọn một tên rồi bấm **Xác nhận chọn bản đồ**.
+   HMI gửi `std_msgs/msg/String` trên `/selected_map`, `data` là đúng tên
+   hiển thị, ví dụ `{"data":"Phòng_B2"}`. Trạng thái **đã gửi** chỉ xác nhận
+   rosbridge nhận publish. Node robot phải phát `/map` khớp YAML/PGM đã chọn
+   và `/odom` mới thì Navigation mới vẽ lưới. Nếu chưa nhận đủ dữ liệu, trang
+   hiển thị chờ; `/map`/pose cũ không được dùng như bản đồ mới. Mapping live
+   vẫn chỉ dùng `/map`; nếu đã có ảnh thì giữ ảnh gần nhất và cảnh báo bên dưới
+   sau 3 giây không nhận message, nếu chưa có ảnh thì hiện khung chờ. Sau khi dữ liệu mới
+   xuất hiện, có thể phóng to, thu nhỏ và kéo bản đồ. Ô **Trạng thái robot**
+   hiển thị X, Y theo mét và góc quay theo độ từ `/odom`, kèm `frame_id`.
+   Marker và mũi tên hướng trên bản đồ ROS dùng pose đã đổi sang frame của `/map` bằng TF, hoặc
    dùng pose trực tiếp khi hai frame trùng nhau. Thiếu TF, pose cũ hoặc pose
    ngoài vùng bản đồ thì marker không hiện; không nên sửa tọa độ thủ công để
    buộc hiển thị.
-   Có thể chọn **điểm hiện tại** và **một điểm đích** ngay trên nguồn ROS
-   `/map (trực tiếp)`; hai thao tác phát `/cmd_in` theo mục 7.1. Chọn **bản đồ
-   đã lưu** nếu muốn thêm waypoint, tạo tuyến hoặc quản lý nhiệm vụ. Khi bắt
-   đầu nhiệm vụ auto mà chưa chọn vị trí ban đầu, UI hỏi X/Y/góc trong hộp
-   thoại; có thể chọn lại vị trí trước nhiệm vụ tiếp theo. Nếu chỉ kiểm camera,
-   bản đồ và telemetry, không bấm các nút điều khiển.
+   Sau khi gửi lựa chọn, **Chọn điểm hiện tại** phát AUTO qua `/cmd_in` kể cả
+   khi chưa có `/odom`; việc đặt pose và đích trên lưới cần `/map` khớp và
+   `/odom` mới theo mục 7.1. Nút **Làm mới danh sách** đọc lại filesystem;
+   sau khi bấm Dừng Mapping, chờ robot ghi xong YAML/PGM rồi mới làm mới.
+   Nút **×** cạnh map mở cảnh báo “Bạn có chắc muốn xóa map TÊN_MAP không?”;
+   **Hủy** màu trắng giữ file, **Đồng ý** màu đỏ gửi xóa file trong catalog.
+   Nếu backend chỉ đọc bản sao đồng bộ, việc xóa trên HMI không tự xóa file
+   gốc ở robot. Xem [quy tắc xóa](OPERATIONS_QUICKSTART.md#xóa-bản-đồ-khỏi-thư-mục).
+   Nếu chỉ kiểm camera, bản đồ và telemetry, không bấm các nút điều khiển.
    Bản đồ mới lưu bằng `finish_mapping` hiện mang `source=mock`;
    đừng dùng bản đó để đối chiếu trực tiếp với SLAM ROS cho đến khi luồng lưu
    ROS được triển khai và kiểm chứng. Trong môi trường kiểm thử được phép,
@@ -887,17 +904,20 @@ ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn
 `ros2 topic info` phải báo kiểu `robot_hmi_msgs/msg/CmdIn` và publisher
 `rosbridge_websocket`. Để `ros2 topic echo` chạy liên tục, không dùng `--once`:
 gói `STOP` khi rosbridge mới kết nối có thể xuất hiện trước gói đang cần xem.
-Trên NavigationPage, chọn bản đồ ROS `/map (trực tiếp)` đang hiển thị, tắt
-manual và bảo đảm không có phiên mapping/nhiệm vụ đang chạy:
+Trên NavigationPage `remote`, chọn bản đồ trong **Bản đồ trên robot**, bấm
+**Xác nhận chọn bản đồ**, tắt manual và bảo đảm không có phiên mapping/nhiệm
+vụ đang chạy. Có thể gửi AUTO trước khi có `/odom`; chờ `/map` khớp và
+`/odom` mới trước khi đặt pose trên lưới:
 
-1. Bấm **Chọn điểm hiện tại**, nhấn trên bản đồ tại vị trí ước lượng của
-   robot, kéo theo hướng robot quay rồi thả. Bấm nút mà chưa thao tác trên bản
-   đồ **chưa phát message**. Sau khi UI báo đã lưu, tìm gói mới có
+1. Bấm **Chọn điểm hiện tại**: HMI phát ngay một gói AUTO qua `/cmd_in` với
+   vận tốc 0, kể cả khi còn chờ `/odom`. Sau khi lưới mới hiện, nhấn tại vị
+   trí ước lượng của robot, kéo theo hướng robot quay rồi thả. Khi UI báo đã
+   lưu pose, tìm gói AUTO tiếp theo có
    `mode: AUTO`, `joystick.v_m/v_rad: 0`,
    `original_poss.header.frame_id: map`, stamp khác 0 và
    `original_poss.pose.position.x/y` đúng tọa độ đã chọn. Góc được mã hóa ở
    `original_poss.pose.orientation.z/w` theo `sin(yaw/2)` và `cos(yaw/2)`.
-   `target` có thể vẫn chứa đích cũ nếu trước đó đã đặt đích.
+   `target` rỗng sau khi chọn bản đồ mới; chỉ nhận đích mới ở bước 2.
 2. Bấm **Chọn điểm đích**, nhấn tại đích trên bản đồ, kéo theo hướng đến rồi
    thả. Sau khi UI báo đã gửi, gói `AUTO` mới phải có `target` gồm **một**
    `PoseStamped` trong frame `map`; `target[0].pose.position.x/y` là tọa độ
@@ -908,7 +928,8 @@ Nếu không thấy gói mới, nhìn dòng thông báo dưới hai nút và l�
 browser theo `navigation/original-position` hoặc `navigation/target`. Chỉ
 response `200` cùng thông báo đã lưu/đã gửi mới chứng tỏ backend đã gọi
 publisher; response `409` kèm mã lỗi nghĩa là gói bị từ chối trước khi phát.
-`ROS_UNAVAILABLE` cần kiểm Terminal R, `/odom` và `ROSBRIDGE_URL`;
+`ROS_UNAVAILABLE` cần kiểm Terminal R và `ROSBRIDGE_URL`; `/odom` không phải
+điều kiện để gửi lựa chọn bản đồ hoặc AUTO nhưng cần để hiển thị pose mới;
 `MODE_NOT_ALLOWED` cần đưa HMI về `idle`;
 `ORIGINAL_POSITION_DURING_MISSION` hoặc `TARGET_DURING_MISSION` cần kết thúc
 phiên đang chạy. **`ESTOP_ACTIVE_OR_UNKNOWN` là lỗi của backend cũ**: code
@@ -947,15 +968,17 @@ lệnh điều khiển.
 | Có publisher ảnh nhưng MediaMTX vẫn `i/o timeout` | Chạy hai lệnh `ros2 topic echo ... --once --timeout 5` ở mục 4.1. Nếu không có frame, xem log `intel_camera_node` và thiết bị USB; publisher tồn tại không đủ. Gateway `sent frames` đứng yên nghĩa là không có RTP mới cho MediaMTX. | Node camera → gateway. |
 | Navigation/Mapping báo chờ `/map` | Chạy `ros2 topic info /map -v`: phải có publisher `nav_msgs/msg/OccupancyGrid` và hai subscriber `robot_hmi_map_raster`; kiểm `ROS_DOMAIN_ID`/DDS và `ROS_MAP_ENABLED=true` nếu không thấy subscriber. | Nguồn ROS → backend. |
 | Bấm Dừng mapping nhưng chưa biết robot đã dừng | UI đóng phiên sau `POST /api/mapping/stop`; xem `stopDelivery` trong Network và log listener SLAM trên robot. `sent` chỉ xác nhận gửi tới rosbridge; `unavailable` báo đường gửi chưa sẵn sàng. Thiếu ACK/ID phiên nên không thể xác nhận robot đã lưu xong từ UI. | Browser → backend → rosbridge → listener robot. |
-| Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, trạng thái `GET /api/ros-map`, request PNG; web kiểm revision khoảng mỗi giây khi xem live và tab hiển thị, tạm dừng ở saved view/tab ẩn rồi refresh khi quay lại. Nếu publisher biến mất, backend xóa ảnh cache và chuyển về chờ. | ROS worker → API → browser. |
-| Bản đồ vừa lưu không khớp ROS `/map` | `finish_mapping` hiện lưu grid với `source=mock`, không phải snapshot của `/map` thật. Có thể xem nó như dữ liệu lịch sử của luồng hiện tại, nhưng không dùng làm bằng chứng SLAM ROS. | Hợp đồng lưu map ROS còn cần chốt. |
+| Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, `receivedAgeMs` trong `GET /api/ros-map` và request PNG. Web kiểm metadata khoảng mỗi giây khi tab hiển thị. MappingPage giữ ảnh đã tải trong cùng phiên; sau 3 giây không nhận message hợp lệ, cảnh báo hiện bên dưới. PNG lỗi/chưa tải xong không thay ảnh đang xem. Dừng/đổi phiên/rời trang bỏ ảnh giữ lại. | ROS worker → API → browser. |
+| Bản đồ mới chưa xuất hiện trong Navigation | Sau Dừng, chờ robot ghi xong `map.yaml` và `map.pgm`, rồi bấm **Làm mới danh sách**. Kiểm `MAP_CATALOG_ROOT`, quyền đọc thư mục và P5 PGM có đủ raster; danh mục Navigation đọc filesystem robot được mount/sync trên backend. | Robot lưu file → catalog backend. |
+| Đã gửi `/selected_map` nhưng vẫn chờ `/map` hoặc `/odom` | Kiểm `ros2 topic echo /selected_map --once`, node robot có subscriber `std_msgs/msg/String`, tên bản đồ gửi đi khớp thư mục trên robot, và nguồn `/map`/`/odom` thật. `/map` phải có lưới và hình học khớp file đã chọn; `/map` cũ không đủ để mở giao diện. Có thể bấm **Chọn điểm hiện tại** để gửi AUTO trước khi có `/odom`, rồi chờ dữ liệu. Source robot đối chiếu 13/11 đã có subscriber nhận tên; kiểm phiên bản node đang chạy theo `readme_ros.md` mục 4.2a. `sent` không phải ACK tải map. | Browser → backend → rosbridge → node robot. |
+| Bản đồ vừa lưu không khớp ROS `/map` | Navigation chỉ dùng YAML/PGM trong thư mục robot để chọn; SQL `finish_mapping` còn lưu grid mock cho route/mission legacy, không phải snapshot của `/map` thật. | Hai luồng bản đồ tách biệt. |
 | X/Y/góc quay trống hoặc `/odom` báo cũ | Kiểm publisher `/odom`, Terminal R ở cổng `9090`, `ROSBRIDGE_URL` trong `backend/.env`, `ROS_DOMAIN_ID`/DDS và log kết nối rosbridge. `/odom` phải tới đều trước khi hết hạn 1500 ms. | ROS `/odom` → rosbridge → backend `/ws`. |
 | Ô vận tốc luôn 0 | Kiểm robot publish `/cmd_vel` kiểu `geometry_msgs/msg/Twist`, rosbridge subscribe đúng topic và message tới trong 1500 ms. | ROS `/cmd_vel` → rosbridge → backend. |
 | Ô **Trạng thái:** cạnh camera hiện **Mất tín hiệu** | Kiểm `ros2 topic info /gesture -v`, `ros2 topic echo /gesture --once` và `ros2 topic hz /gesture` theo mục 4.5: cần publisher `std_msgs/msg/Int32` gửi đều, subscriber rosbridge, Terminal R/A cùng ROS domain và WebSocket `/ws` tới browser còn hoạt động. Quá 1000 ms không có message mới sẽ hiện nhãn này. | ROS `/gesture` → rosbridge → backend `/ws` → NavigationPage. |
 | Ô **Trạng thái:** hiện **Chưa nhận diện** dù có người trước camera | HMI đã nhận mã `5` từ `gesture_node`; kiểm camera trước và log/điều kiện nhận diện của node nguồn. Chọn Cam sau trên web không đổi nguồn cử chỉ. | `gesture_node` và camera trước. |
 | Nhả joystick làm switch manual tắt | Code mới giữ `MANUAL` và gửi vận tốc 0 khi nhả; tải lại trang và xác nhận Terminal A/Vite đang chạy code mới. Nếu tắt sau một khoảng thời gian, kiểm thời hạn quyền 15 giây, camera/trạng thái có còn mới và kết nối control còn hoạt động. Xem mục 7.2. | NavigationPage → control lease → `/cmd_in`. |
 | Rosbridge báo không biết kiểu `/cmd_in` | Build `robot_hmi_msgs` ở mục 3.2 rồi source `ROBOT_HMI/ros2_ws/install/setup.bash` trong Terminal R trước khi launch rosbridge hệ thống. | ROS interface → rosbridge. |
-| Bấm **Chọn điểm hiện tại/đích** nhưng `/cmd_in` không có gói mới | Chỉ bấm nút sẽ bật công cụ; phải nhấn/kéo/thả trên bản đồ. Nếu đã thao tác, xem status dưới nút và HTTP `PUT` như mục 7.1. `ESTOP_ACTIVE_OR_UNKNOWN` cho biết Terminal A vẫn chạy code backend cũ: khởi động lại Terminal A rồi tải lại trang. | NavigationPage → API → backend → rosbridge. |
+| Bấm **Chọn điểm hiện tại/đích** nhưng `/cmd_in` không có gói mới | **Chọn điểm hiện tại** gửi AUTO ngay qua `POST /api/navigation/original-position/prepare`; kéo/thả gửi thêm pose qua `PUT`. **Chọn điểm đích** gửi target sau khi chọn pose. Kiểm trạng thái bên dưới nút, kết nối rosbridge và phiên mapping/mission đang active; backend vừa sửa cần khởi động lại Terminal A. | NavigationPage → API → backend → rosbridge. |
 | Có X/Y/góc quay nhưng không thấy marker trên `/map` | So `header.frame_id` của `/odom` với frame của `/map`; nếu khác, kiểm TF `map ← odom` bằng `tf2_echo`. Pose cũ hoặc nằm ngoài lưới cũng không vẽ. | TF/định vị và phạm vi bản đồ. |
 | Robot báo `Stale` hoặc health ready `503` | Đây là robot mock/chưa xác minh source; không suy ra camera hỏng nếu video vẫn chạy. | Không dùng để cho phép motor thật. |
 

@@ -20,6 +20,8 @@ export const RobotStateSchema = z.object({
   // Pose in the active ROS /map frame after TF. Null until /odom and TF are fresh.
   mapPose: PoseSchema.nullable().default(null),
   poseSourceUpdateAgeMs: finite.nonnegative().nullable(),
+  // Increments for each valid /odom message; lets a new map hide older poses.
+  poseObservationSequence: z.number().int().nonnegative().default(0),
   velocity: z.object({ linearX: finite, angularZ: finite }).strict().nullable(),
   batteryPercent: finite.min(0).max(100).nullable(),
   physicalEstopActive: z.boolean().nullable(),

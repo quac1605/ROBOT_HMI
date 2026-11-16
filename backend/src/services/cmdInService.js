@@ -77,6 +77,24 @@ export function createCmdInService({
         return null;
     }
 
+    function prepareMapSelection() {
+        if (disposed) throw conflict('SERVICE_DISPOSED');
+        if (navigationActive || mappingActive) throw conflict('MODE_NOT_ALLOWED');
+        const previous = { mode, target, originalPosition, originalPlanar, autoPoseSelectionPending };
+        // A target or initial pose from the previous map must never be carried
+        // into the next AUTO request. Stop the previous intent first.
+        mode = 'STOP';
+        target = [];
+        originalPosition = null;
+        originalPlanar = null;
+        autoPoseSelectionPending = false;
+        if (!publish(ZERO)) {
+            ({ mode, target, originalPosition, originalPlanar, autoPoseSelectionPending } = previous);
+            return false;
+        }
+        return true;
+    }
+
     function setTarget(raw) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('TARGET_DURING_MISSION');
@@ -128,6 +146,7 @@ export function createCmdInService({
     return {
         setMode,
         beginAutoPoseSelection,
+        prepareMapSelection,
         setTarget,
         getTarget: () => structuredClone(target),
         setOriginalPose,

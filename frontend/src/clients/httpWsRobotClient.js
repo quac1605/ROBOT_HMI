@@ -98,6 +98,22 @@ const RosMapResponseSchema = z.discriminatedUnion('status', [
         }).strict(),
     }).strict(),
 ]);
+const RobotMapCatalogResponseSchema = z.object({
+    maps: z.array(z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+    }).strict()),
+    invalidCount: z.number().int().nonnegative(),
+}).strict();
+const RobotMapSelectionSchema = z.object({
+    mapId: z.string().min(1),
+    selectionId: z.string().min(1),
+    status: z.enum(['sent', 'observed', 'interrupted', 'superseded']),
+    mapObserved: z.boolean().optional(),
+    mapMatched: z.boolean().optional(),
+    odomObserved: z.boolean().optional(),
+    odomSequence: z.number().int().nonnegative().optional(),
+}).strict();
 
 export function createHttpWsRobotClient(options = {}) {
     const transport = createRemoteTransport(options);
@@ -241,6 +257,36 @@ export function createHttpWsRobotClient(options = {}) {
             requireAuthenticated();
             const res = await transport.request('/api/maps', { method: 'GET' });
             return ListMapsResponseSchema.parse(res);
+        },
+
+        async listRobotMaps() {
+            requireAuthenticated();
+            return RobotMapCatalogResponseSchema.parse(
+                await transport.request('/api/navigation/maps', { method: 'GET' }));
+        },
+
+        async deleteRobotMap({ mapId }) {
+            requireAuthenticated();
+            return z.object({ mapId: z.string().min(1), deleted: z.literal(true) }).strict().parse(
+                await transport.request('/api/navigation/maps', {
+                    method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mapId }),
+                }));
+        },
+
+        async selectRobotMap({ mapId }) {
+            requireAuthenticated();
+            return RobotMapSelectionSchema.parse(await transport.request('/api/navigation/maps/select', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mapId }),
+            }));
+        },
+
+        async getRobotMapSelection(selectionId) {
+            requireAuthenticated();
+            return RobotMapSelectionSchema.parse(await transport.request(
+                `/api/navigation/maps/selection/${encodeURIComponent(selectionId)}`, { method: 'GET' }));
         },
 
         async getMap(id, revision) {

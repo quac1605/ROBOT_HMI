@@ -68,6 +68,8 @@ class EncodeMapTests(unittest.TestCase):
     def test_new_map_counts_cells_and_emits_png(self):
         raw = TrackedBytes([255, 0, 100, 42])
         result = self.worker.encode_map(map_message(raw))
+        self.assertEqual(result["contentHash"],
+                         "df2464ef20d6b87d92df257e178b49458fc79541f0abf8d4ff5f7dcbd51f9d0a")
         self.assertEqual(result["counts"], {"unknown": 1, "free": 1, "occupied": 1, "other": 1})
         self.assertEqual(raw.count_calls, 3)
         self.assertTrue(base64.b64decode(result["pngBase64"]).startswith(b"\x89PNG\r\n\x1a\n"))

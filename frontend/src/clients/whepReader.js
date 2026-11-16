@@ -32,6 +32,13 @@ export function createWhepReader({ url, token, onStream, onError }) {
   // Nó không phải thời hạn chờ frame đầu tiên và cũng không đo tuổi ảnh ROS.
   const timeout = setTimeout(() => fail(new Error('CAMERA_WHEP_TIMEOUT')), 15_000);
 
+  function deleteSession() {
+    if (!sessionUrl) return;
+    const url = sessionUrl;
+    sessionUrl = null;
+    void fetch(url, { method: 'DELETE', headers, credentials: 'omit' }).catch(() => {});
+  }
+
   /**
    * Chặn callback muộn trước khi giải phóng tài nguyên của phiên.
    * @returns {void} DELETE là best effort, không chờ mạng để hoàn tất cleanup UI.
@@ -43,12 +50,8 @@ export function createWhepReader({ url, token, onStream, onError }) {
     abort.abort();
     pc.close();
     for (const track of stream?.getTracks?.() ?? []) track.stop();
-    if (sessionUrl) {
-      // Chỉ DELETE khi đã biết URL phiên. Nếu DELETE thất bại, MediaMTX còn có
-      // cơ chế thu hồi khi peer mất kết nối; cleanup phía browser vẫn hoàn tất.
-      void fetch(sessionUrl, { method: 'DELETE', headers, credentials: 'omit' })
-        .catch(() => {});
-    }
+    // DELETE là best effort; đóng peer/track không chờ media server.
+    deleteSession();
   }
 
   /**
@@ -64,7 +67,7 @@ export function createWhepReader({ url, token, onStream, onError }) {
 
   /** @param {RTCTrackEvent} event Track WebRTC vừa đến; gom thành stream cho <video>. */
   pc.ontrack = event => {
-    if (closed) return;
+    if (closed) { event.track.stop(); return; }
     stream = event.streams[0] ?? new MediaStream([event.track]);
     onStream(stream);
   };
@@ -118,6 +121,10 @@ export function createWhepReader({ url, token, onStream, onError }) {
       // Authorization header của DELETE sang một máy chủ khác.
       if (resolved.origin !== new URL(url).origin) throw new Error('CAMERA_WHEP_CROSS_ORIGIN_SESSION');
       sessionUrl = resolved.href;
+      // close() có thể chạy trước khi POST trả Location. Abort không chứng minh
+      // server chưa tạo phiên; thu hồi Location cùng origin đến muộn mà không
+      // mở lại reader đã đóng.
+      if (closed) { deleteSession(); return; }
       phase = 'ANSWER_BODY';
       const answer = await response.text();
       if (closed) return;

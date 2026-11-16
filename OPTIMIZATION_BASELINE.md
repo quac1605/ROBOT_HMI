@@ -2,7 +2,7 @@
 
 Ngày đo: 2026-10-29. Baseline được cố định tại commit `c951945` trên nhánh `codex/combine-total`; working tree `ROBOT_HMI` sạch trước khi sửa. Repository ROS 2 riêng tại `/home/vistar/projects/ros2_ws` có ba thay đổi camera từ trước và không nằm trong phạm vi tối ưu này. Môi trường: Node 22.23.3 theo `.nvmrc`, Vite 8.2.2, Ubuntu, dependencies đã cài sẵn. Thời gian dưới đây là một lần chạy `/usr/bin/time` trên máy này, dùng để tham chiếu; không đủ để kết luận cải thiện tốc độ build nhỏ.
 
-Trong chế độ vận hành `remote`, lưới live của Navigation và Mapping lấy từ topic ROS 2 `/map` qua worker `rclpy` và `/api/ros-map`; pose/odom lấy từ `/odom` qua rosbridge, dùng TF khi cần đưa marker về frame bản đồ. Client `mock` chỉ phục vụ phát triển và kiểm thử; bản đồ đã lưu là snapshot lịch sử do người dùng chọn để xem lại hoặc dùng cho quy trình tương ứng. `MappingPage` hiện truyền `null` cho `useMapGrid` ở live `remote` và không hiển thị lưới mock khi `/map` chưa sẵn sàng; nhánh saved vẫn đọc grid đã lưu. Đây là kết luận từ luồng code, chưa phải phép đo tần suất hay độ trễ ROS thực. Các probe frontend bên dưới dùng client mock/fake API để đếm lời gọi và không đo topic ROS 2.
+Trong chế độ vận hành `remote`, lưới live của Navigation và Mapping lấy từ topic ROS 2 `/map` qua worker `rclpy` và `/api/ros-map`; pose/odom lấy từ `/odom` qua rosbridge, dùng TF khi cần đưa marker về frame bản đồ. Từ 13/11/2026, Navigation remote chọn bản đồ YAML/PGM từ `MAP_CATALOG_ROOT`, gửi tên hiển thị qua `/selected_map`, rồi chờ `/map` khớp và `/odom` mới; snapshot SQL không còn là danh sách lựa chọn trên trang này. Client `mock` vẫn dùng bản đồ mẫu/snapshot lịch sử để phát triển và kiểm thử. `MappingPage` truyền `null` cho `useMapGrid` ở live `remote` và không hiển thị lưới mock khi `/map` chưa sẵn sàng; nhánh saved vẫn đọc grid đã lưu. Đây là kết luận từ luồng code, chưa phải phép đo tần suất hay độ trễ ROS thực. Các probe frontend bên dưới dùng client mock/fake API để đếm lời gọi và không đo topic ROS 2.
 
 ## Bước 0: số liệu trước khi sửa
 
@@ -124,3 +124,105 @@ Các test browser/Node dùng mock hoặc server cục bộ và không chứng mi
 ## Giới hạn đã xác nhận để xử lý ở giai đoạn riêng
 
 Luồng `finish_mapping` trên backend hiện lấy snapshot qua `adapter.getMappingGrid` (`backend/src/services/mappingService.js:222`), trong khi runtime cấp `createMockRosAdapter` cho mapping service (`backend/src/runtime.js:114,178`). Asset `grid_json` vừa lưu vì thế mang nguồn `mock`, dù màn hình live `remote` đã hiển thị `/map`. Điều này không đổi trong bước giảm request và cần được phân biệt khi xem map lịch sử mới tạo. Muốn lưu chính bản đồ ROS phải thiết kế đường chụp revision `/map` tại thời điểm finish, định dạng asset và bài test chuyển nguồn; contract saved grid hiện giới hạn 262,144 ô (`packages/contracts/src/mapGrid.js:5`) còn worker live chấp nhận tối đa 12,000,000 ô (`backend/src/ros/occupancy_map_worker.py:22`). Kiểm chứng sau migration cần so revision/geometry/nội dung saved với `/map`, gồm trường hợp nguồn mất hoặc revision đổi trong lúc finish.
+
+---
+
+## Đợt 11–12/11/2026: working tree `/selected_map`
+
+### Baseline và phương pháp
+
+Branch `codex/combine-total`, HEAD `44635136268ebdbdf1495f1be735a6f841d2002a`. **Baseline gồm 26 modified + 7 untracked trước task**, không phải HEAD thuần. Snapshot 351 file/5,912,076 byte được chụp trước sửa cùng SHA-256, nằm ở `test-results/optimization-2026-11-11/baseline`. Metadata tóm tắt và số đo đầy đủ bàn giao trong [OPTIMIZATION_EVIDENCE.json](OPTIMIZATION_EVIDENCE.json); file xóa có [hash truy ngược](OPTIMIZATION_REMOVED_FILES.json). Tất cả 7 file untracked ban đầu và thay đổi trước đó được bảo toàn, một số được tối ưu tiếp có test.
+
+Môi trường: Ubuntu/Linux `7.0.0-42-generic x86_64`, Intel Core Ultra 5 125U, 14 CPU logic, Node `22.23.3`, npm `10.9.9`, Python `3.12.3`. CPU frequency/scheduling không được pin; đây là số đo cục bộ warm-cache, không phải nghiệm thu robot hoặc network mount. Baseline code được copy riêng và liên kết các node_modules hiện có để chạy; contracts không đổi trong đợt này. Demo MP4 bị ignore trong Git được copy bổ sung vào snapshot trước browser tests (code snapshot giữ nguyên).
+
+Map benchmark: 3 lượt xen kẽ trước/sau, mỗi lượt warmup rồi 7 samples, `node --expose-gc`, process riêng cho case. Catalog: 128 thư mục, YAML + P5 PGM 64×64; hash: 4000×3000/12 triệu cell, pixel `i % 256`, origin [-1.5,2.25], resolution0.05, trinary. SHA-256 trước/sau đều `0f2c78ce3f3ca48a055bcc281cba7dbb1a59df98dd26df1f6900757754f201bb`. Median dưới đây gộp 21 samples; RSS là median maxRSS của 3 process. Không tính tạo fixture vào thời gian xử lý nhưng RSS gồm fixture và runtime.
+
+### Kết quả đo được
+
+| Phép đo | Trước | Sau | Diễn giải |
+| --- | ---: | ---: | --- |
+| Catalog128, wall median | 40.64 ms | 31.70 ms | Giảm ~22%; tối đa4 map inspect đồng thời, không cache. |
+| Catalog128, CPU median | 124.20 ms | 109.02 ms | CPU cộng các thread; không nhầm với wall. |
+| Catalog128, maxRSS | 72,988 KiB | 73,404 KiB | Tăng nhỏ khi giữ các lượt đọc song song; không claim giảm RAM list. |
+| Resolve/hash12M, wall median | 27.99 ms | 24.82 ms | ~11% trên fixture cục bộ này. |
+| Resolve/hash12M, CPU median | 33.87 ms | 31.38 ms | Giữ output hash/geometry. |
+| Resolve/hash12M, maxRSS | 107,424 KiB | 96,636 KiB | Raster transform bỏ đúng1 buffer12,000,000 B; RSS process giảm khoảng10.5 MiB. |
+| Selection observed, 15 s visible | 15 requests | 3 requests | Giảm80%; metadata live vẫn15 requests và PNG1 lần, không nhận lại tối ưu metadata đã có. |
+| Selection observed, 6 s hidden | 6 requests | 0 requests | ROS metadata0 cả trước/sau. Focus/visible kiểm lại ngay. |
+| NavigationPage invocations trong probe40 telemetry updates | 96 | 0 | CDP precise coverage trong React DEV/StrictMode, có thêm mock heartbeat; không diễn giải thành FPS/production render count. Children pose/status vẫn cập nhật. |
+| SQL list8maps (fake pool) | 2queries /16asset reads | 2 /16 | Tối ưu baseline giữ nguyên; concurrency≤4. |
+| SQL saved grid hoặc export1map | 2queries /2reads | 2 /2 | Giữ kiểm byte/hash; không có DB latency benchmark thật. |
+
+Selection poll5 s chỉ cho trạng thái map selection đã observed. Giới hạn detection browser khác/mất ROS là khoảng5 s + HTTP; pose freshness/control lease/STOP vẫn chạy guard riêng. Không bỏ schema, debounce STOP hay kéo dài TTL điều khiển.
+
+### Worker và telemetry: đo để quyết định giữ
+
+Worker Python **không đổi source so với working tree baseline**. 12 triệu cells, 7 samples/case; `new`, duplicate cùng revision, và sau source-lost bằng reset skip_revision về None. Benchmark gọi encoder với rclpy imports stubbed; state machine mất publisher/cache-clear còn có rosMapService test riêng. Không chạy ROS node. Fixture noise seed42 phân bố các giá trị hợp lệ0–100/255, để tránh chỉ đo ảnh dễ nén.
+
+| Worker fixture | New median trước→sau | Duplicate trước→sau | Sau source-lost trước→sau | RSS trước→sau |
+| --- | --- | --- | --- | --- |
+| Pattern4values, PNG base64 24,092 B | 157.28→142.99 ms | 29.88→27.78 ms | 146.23→142.01 ms | 47,472→47,736 KiB |
+| Noise, PNG base64 13,422,796 B | 817.30→800.13 ms | 27.67→27.36 ms | 776.25→822.50 ms | 134,540→134,544 KiB |
+
+Các dao động này **không phải cải tiến của đợt này**; cùng code và dữ liệu. Duplicate không tạo PNG/counts (0 output image bytes); nguồn mất rồi quay lại phải encode lại. Giữ validation, frame/quaternion/threshold, 8192 mỗi chiều/12M cells/12MiB PNG cap và hai QoS thay vì bỏ an toàn để tiết kiệm thêm vài ms.
+
+Telemetry fixture ~484B, 10,000 operations ×7, median µs/operation:
+
+| Stage | Trước | Sau |
+| --- | ---: | ---: |
+| structuredClone snapshot | 5.265 | 4.119 |
+| RobotStateSchema.parse | 0.912 | 1.709 |
+| JSON.stringify snapshot | 1.021 | 1.137 |
+| Mock shared update +4listeners | 26.966 | 26.960 |
+| Backend state update (schema+clones) +4listeners | 24.323 | 24.357 |
+
+Không đổi những stage này; kết quả cho thấy chưa có lợi ích đủ rõ để bỏ validation/immutable boundaries. Mỗi socket vẫn serialize qua bounded queue, thứ tự transitions giữ nguyên. Real DB auth/session verification và tải nhiều browser cần đo riêng ở deployment nếu trở thành bottleneck.
+
+### Bundle và build
+
+Byte JS là union import closure trong manifest production: Login gồm entry+eager dependencies; Navigation gồm thêm ProtectedShell và NavigationPage. Đây là dung lượng JS chưa gzip cần tải cho route theo graph, không phải tổng HTTP transferred bytes thực tế. Giữ MappingPage eager vì lazy route từng trì hoãn joystick release. Assets demo cả2mode **1,645,706 B**, không đổi.
+
+| Mode | Login JS trước→sau | Navigation/total JS trước→sau | Build median trước→sau |
+| --- | --- | --- | --- |
+| mock | 792,002→792,084 B | 959,545→960,105 B | 0.507→0.538 s |
+| remote | 744,698→744,780 B | 912,400→912,947 B | 0.500→0.496 s |
+
+Build3 lượt mỗi mode/stage, xen kẽ cùng môi trường. Không claim build nhanh hơn; runtime thêm polling/lifecycle guard làm JS tăng ~0.6KB. Code/asset unreachable trước đây đã bị tree-shake nên xóa51,540B khỏi repo không giảm từng đó bundle. Bỏ1 dependency simplify-js; giữ Emotion/@types/mock/demo/Zod theo [dependency audit](DEPENDENCY_AUDIT.md). Root lockfile rỗng đã bỏ, không tạo npm workspace.
+
+### Kiểm chứng và các lần cần chạy lại
+
+| Lệnh / cwd | Kết quả cuối |
+| --- | --- |
+| `npm run lint -- --max-warnings=0` / frontend | PASS; chỉ frontend src/tooling + shared src, không bao phủ backend/test scripts. |
+| `node --test test/*.mjs` / frontend | 10/10 PASS, gồm late-WHEP session/track cleanup. |
+| `npm run test:unit` / backend | 74/74 PASS; fake rosbridge/API, auth/CSRF/session, map/extensions/hash. Có oracle thực JS↔Python cho geometry/UTF-8 frame. |
+| `node --test docs/test/clients/*.test.js docs/test/integration/*.test.js docs/test/schemas/*.test.js docs/test/state/*.test.js docs/test/utils/*.test.js docs/test/stage7/*.test.mjs docs/test/stage8/*.test.mjs` / root | 216/216 PASS. |
+| `python3 -B -m unittest discover -s backend/test -p 'test_*.py' -v` / root | 3/3 PASS. |
+| `VITE_ROBOT_CLIENT=mock npm run build` và `VITE_ROBOT_CLIENT=remote npm run build` / frontend (thêm outDir/manifest riêng) | Cả2mode PASS qua các lượt đo. |
+| `VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs` / frontend | Đã chạy84 kịch bản:83 PASS,1 lỗi môi trường504 Outdated Optimize Dep. Chạy lại suite combine riêng:4/4 PASS; tất cả84 kịch bản đã có kết quả đạt. Không tuyên bố một full run84/84 sạch. |
+| `node --test test/navigationDataLoading.browser.js` / frontend, Vite mock/test controls | 3/3 PASS sau cập nhật assertion thông báo đã lỗi thời từ baseline. |
+| Clean `npm ci --offline --no-audit --no-fund` 4 package trong thư mục riêng | 4/4 PASS; native argon2 hash/verify + imports contracts qua local links PASS. |
+| `bash -n tools/run_hmi_lan.sh tools/run_rosbridge.sh tools/ros-camera/*.sh`; Python AST parse; `git diff --check` | PASS. |
+
+Baseline full Playwright trước sửa83/83 PASS. Full after84 gồm regression mới polling hidden/focus/late reply; giữ các test nhiều browser/superseded, map deleted/ROS fail, frame/TF, Start/Stop/recovery, joystick release, lazy-route safety, camera switch/logout. Lỗi504 có bằng chứng trace ở dependency `zustand_react_shallow.js` với statusText **Outdated Optimize Dep** khi hai Vite roots dùng node_modules cache chung. Dừng server benchmark và chạy lại suite lỗi đạt; probe tiếp theo dùng cacheDir riêng. Không sửa product/test để bỏ qua504. Lượt mở baseline thiếu demo assets được khắc phục bằng copy video generated từ nguồn hiện có. Lượt unit trong sandbox không có socket phù hợp thất bại; chạy với quyền loopback đạt, không dùng ROS thật.
+
+Probe Mapping thứ3 ban đầu fail cả **baseline và after** ở locator thông báo cũ; source baseline đã chuyển sang chờ `/map` của chính phiên SLAM. Chỉ cập nhật hai assertion text thành thông báo hiện hành, giữ kiểm getMapGrid/subscribeMapGrid=0 trong remote live và =1 khi mở saved history. Không thay implementation Mapping để làm probe đạt.
+
+Không có script typecheck; không báo typecheck/backend lint PASS. Không chạy database destructive tests, migrations, full runtime cấu hình robot hoặc gửi cmd_in thật. PostgreSQL migration001–003 byte-identical với working-tree baseline. Auth tests dùng memory/session doubles và fake pool, không chứng minh server PostgreSQL người dùng hoặc máy mới đã chạy đúng.
+
+### Tái tạo số đo
+
+Dùng Node theo `.nvmrc`, từ root:
+
+```bash
+node --expose-gc docs/test/scripts/benchmark_optimization.mjs . catalog
+node --expose-gc docs/test/scripts/benchmark_optimization.mjs . hash
+node --expose-gc docs/test/scripts/benchmark_optimization.mjs . telemetry
+python3 -B docs/test/scripts/benchmark_occupancy.py . patterned
+python3 -B docs/test/scripts/benchmark_occupancy.py . noise
+python3 docs/test/scripts/dependency_inventory.py
+```
+
+Để đo before, thay dấu `.` bằng đường snapshot có dependencies đúng layout. Node benchmark không load backend config hay khởi tạo runtime/robot; Python dùng stub rclpy. Browser request/render probe yêu cầu **Vite mock** với test controls, chạy `HMI_TEST_BASE_URL=http://127.0.0.1:4173 node docs/test/scripts/benchmark_navigation.mjs`. Không mở hai Vite khác root chung cacheDir. Giữ browser tests và measurements tuần tự khi cần so thời gian. Raw logs/trace nằm trong test-results ignored; JSON evidence và báo cáo root không bị ignore và cần đưa vào commit bàn giao.
+
+Triển khai: cập nhật source/dependencies theo quickstart, build lại và khởi động lại dịch vụ vào thời điểm vận hành phù hợp; **không có migration mới**. Filesystem robot, users, session, mapping_sessions/jobs/history giữ nguyên. Robot hiện còn thiếu loader `/selected_map`; ACK có ID, ROS/TF/hardware, network mount và camera LAN/ICE là những phần chưa nghiệm thu, có bước tiếp theo cụ thể trong [audit](CODEBASE_OPTIMIZATION_AUDIT.md).

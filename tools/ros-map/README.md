@@ -1,14 +1,45 @@
 # Hiển thị ROS 2 `/map` trên MappingPage và NavigationPage
 
+**Cập nhật 13/11/2026:** Navigation remote cần xác nhận bản đồ trong catalog và publish `/selected_map` trước khi hiện `/map`. Xem [quickstart](../../OPERATIONS_QUICKSTART.md), [hợp đồng](../../readme_ros.md#42a-chọn-bản-đồ-thực-cho-navigationpage), [số đo](../../OPTIMIZATION_BASELINE.md).
+
+`MAP_CATALOG_ROOT` là đường dẫn backend đọc, mặc định `/home/vistar/ket_qua_g3/ban_do`. Nếu khác máy cần mount/sync giữ tên thư mục. Từ 13/11/2026, `/selected_map` gửi tên bản đồ đúng như UI; `ROBOT_MAP_ROOT` không còn được dùng. Backend kiểm YAML/YML + P5 PGM đủ byte, không đọc filesystem từ frontend. Danh sách không cache, đọc tối đa 4 map đồng thời; resolve vẫn kiểm lại và hash toàn raster. Hash JS/Python dùng cùng ô + hình học, không phải ACK có ID từ robot. Source robot đối chiếu ngày 13/11 đã có subscriber `/selected_map` nhận tên thư mục bản đồ; cần kiểm chứng node đang chạy và dữ liệu thực tế.
+
+SQL map history/route/mission vẫn giữ. Metadata poll 1 s khi visible; selection status poll 1 s lúc chờ và 5 s sau observed, focus refresh ngay. Hai QoS `/map` là chủ ý và được giữ. Vite dev/preview chưa phải deployment production hoàn chỉnh.
+
 Backend dùng một node `rclpy` với hai subscription
 `nav_msgs/msg/OccupancyGrid`: `RELIABLE`/`TRANSIENT_LOCAL` nhận map latched
 do `map_server` đã phát, và `BEST_EFFORT`/`VOLATILE` nhận publisher chỉ phát
 luồng live. Node đổi lưới mới sang PNG ở đúng độ phân giải gốc; thay đổi mỗi
 timestamp mà không đổi ô bản đồ không tạo PNG mới. Backend giữ bản mới nhất
 và vài revision gần đây để request metadata/PNG không bị lỗi khi map đổi giữa
-hai request. Khi publisher biến mất, backend bỏ ảnh cũ và chuyển về chờ.
+hai request. Khi publisher biến mất, backend bỏ ảnh cache và chuyển về chờ;
+MappingPage vẫn giữ bản PNG đã tải thành công trong bộ nhớ trình duyệt.
 Frontend kiểm metadata mỗi giây, tự thử tải lại PNG nếu lỗi và dùng `Map2D`
 để hiển thị, phóng to, thu nhỏ và kéo bản đồ.
+
+**Cập nhật 16/11/2026 — MappingPage:** gián đoạn `/map` không tháo khung bản
+đồ hoặc đặt lại pan/zoom. Sau 3 giây không nhận message ROS hợp lệ, cảnh báo
+hiện bên dưới ảnh gần nhất; khi dữ liệu trở lại, cảnh báo tự hết. Bản đồ có
+cùng revision vẫn tính là một lần nhận mới. API metadata trả `receivedAgeMs`
+tính từ lần nhận hợp lệ của worker; polling HTTP hoặc thay đổi timestamp ảnh
+không được dùng làm bằng chứng ROS còn phát.
+
+Ảnh thay thế được tải và giải mã trước khi đưa lên màn hình. Mỗi lúc chỉ tải
+một PNG và giữ ứng viên mới nhất trong hàng đợi; request treo quá 10 giây
+bị hủy để có thể thử lại. Mất nguồn, lỗi tải ảnh hoặc
+hai lượt poll metadata/trạng thái phiên trả revision lệch nhau đều giữ ảnh
+đã được chấp nhận của cùng phiên. Lần đầu chưa có ảnh vẫn hiện khung chờ.
+Dừng, đổi phiên, chuyển sang saved view, mất hiệu lực phiên do rosbridge gián
+đoạn hoặc rời trang sẽ bỏ cache và hủy tải đang chờ. Ảnh giữ lại chỉ phục vụ
+hiển thị; pose bị ẩn khi map cũ hoặc đang chờ revision thay thế, guard điều
+khiển và điều kiện chọn map Navigation vẫn dùng dữ liệu hiện tại. Cần restart
+backend và tải lại frontend để dùng đủ metadata tuổi dữ liệu và giao diện mới.
+
+Kiểm chứng 16/11/2026: 7/7 ca Chromium `mappingRosRetention.spec.js`, 4/4 ca
+`mappingStopFlow.spec.js`, 6/6 ca `navigationRobotMapSelection.spec.js` đạt;
+test backend tuổi message/worker loss và guard chọn map, lint và build remote
+đạt. Browser dùng mock và PNG fixture; chưa xác nhận trên robot thật. Không
+cần migration database cho thay đổi này.
 
 ## Khởi chạy qua LAN trên máy này
 
@@ -23,8 +54,8 @@ ROS_MAP_ENABLED=true
 ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 ```
 
-`APP_ORIGIN` phải khớp chính xác giao thức và host trong trình duyệt. Máy này
-đang có IP `10.1.10.32` và chứng chỉ phát triển chứa IP đó trong SAN. Backend
+`APP_ORIGIN` phải khớp chính xác giao thức và host trong trình duyệt. Ví dụ cấu hình này
+dùng IP `10.1.10.32`; thay bằng IP thực của máy và chứng chỉ phát triển chứa IP đó trong SAN. Backend
 chỉ nghe trên `127.0.0.1:3001`; Vite HTTPS nghe trên IP LAN rồi chuyển tiếp
 API/WebSocket vào backend qua loopback.
 
@@ -36,7 +67,7 @@ báo `CAMERA_ICE_FAILED`, hãy kiểm tra cổng UDP này.
 Từ thư mục `ROBOT_HMI`, chạy một lệnh cho backend và frontend:
 
 ```bash
-bash tools/run_hmi_lan.sh
+HMI_LAN_IP='192.168.1.20' bash tools/run_hmi_lan.sh  # thay bằng IPv4 thật của máy
 ```
 
 Script này đã chạy **cả backend trên cổng 3001** và frontend trên cổng 5173.
@@ -65,16 +96,19 @@ Nếu IP máy thay đổi, tạo chứng chỉ SAN mới bằng
 `tools/ros-camera/create_lan_dev_cert.sh <IP>` rồi chạy script với
 `HMI_LAN_IP=<IP>` và cập nhật `backend/.env` cho IP tương ứng.
 
-Sau khi đăng nhập ở chế độ frontend `remote`, MappingPage chỉ hiển thị bản đồ
-ROS `/map` khi xem live; nếu topic chưa có, màn hình chờ hoặc báo lỗi thay vì
-hiển thị lưới mô phỏng. NavigationPage mặc định mở **ROS /map (trực tiếp)**.
-Chip nguồn cho biết kích thước và độ phân giải. Trên ROS `/map` trực tiếp,
-NavigationPage cho chọn vị trí ban đầu và một điểm đích; thao tác này có thể
-phát `/cmd_in` qua backend. Muốn thêm waypoint, tạo tuyến hoặc quản lý nhiệm
-vụ thì chọn bản đồ đã lưu. Khi chọn bản đồ đã lưu, hai trang đọc snapshot lịch
-sử từ backend. Dữ liệu map live đi trực tiếp từ ROS 2, không phụ thuộc
-`ROSBRIDGE_URL` hay chế độ camera;
-vị trí robot live cần `ROSBRIDGE_URL` để nhận `/odom`.
+Sau khi đăng nhập ở chế độ frontend `remote`, MappingPage hiển thị live ROS
+`/map`; nếu topic chưa có, màn hình chờ hoặc báo lỗi. NavigationPage tải danh
+sách YAML/PGM từ `MAP_CATALOG_ROOT` qua backend. Người dùng chọn bản đồ, bấm
+**Xác nhận chọn bản đồ**, rồi backend publish tên hiển thị qua `/selected_map`.
+Navigation chỉ mở lưới sau khi nhận `/map` mới khớp bản đồ đã chọn và `/odom`
+mới. Chip nguồn cho biết kích thước và độ phân giải. Lưới `/map` đi qua worker
+`rclpy`; `/selected_map`, `/odom` và TF đi qua kết nối rosbridge chung. Nút
+**Chọn điểm hiện tại** gửi AUTO qua `/cmd_in` ngay sau khi lựa chọn đã gửi, kể
+cả lúc còn chờ `/odom`; việc đặt pose/đích trên lưới cần dữ liệu mới. Danh sách
+SQL và snapshot lịch sử chỉ còn phục vụ luồng mock/route/mission legacy, không
+phải nguồn chọn bản đồ Navigation remote. Nút **×** cạnh map mở hộp xác nhận;
+**Hủy** giữ file, **Đồng ý** xóa bộ file trong catalog phía backend theo quy tắc
+ở [quickstart](../../OPERATIONS_QUICKSTART.md#xóa-bản-đồ-khỏi-thư-mục).
 
 `finish_mapping` hiện vẫn lấy grid từ mock adapter tại
 `backend/src/services/mappingService.js` và `backend/src/runtime.js`. Vì vậy bản đồ

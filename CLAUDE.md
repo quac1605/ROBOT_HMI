@@ -1,7 +1,9 @@
 # ROBOT_HMI
 
+**Current guidance 13/11/2026:** [OPERATIONS_QUICKSTART.md](OPERATIONS_QUICKSTART.md), [CODEBASE_OPTIMIZATION_AUDIT.md](CODEBASE_OPTIMIZATION_AUDIT.md), [DEPENDENCY_AUDIT.md](DEPENDENCY_AUDIT.md). Baseline included existing uncommitted `/selected_map` work. Keep MappingPage eager (joystick cleanup), two map QoS, STOP/freshness/session boundaries and SQL map history. Navigation remote uses filesystem map names and supports confirmed file deletion. No new migration.
+
 Web HMI cho robot ROS 2 Jazzy. Frontend React/Vite, backend Express + PostgreSQL, nối ROS qua rosbridge.
-Máy dev: Ubuntu 24.04, repo tại `/home/it/Documents/ROBOT_HMI`.
+Máy dev: Ubuntu 24.04, repo tại `/home/vistar/projects/ROBOT_HMI`.
 
 ## Cấu trúc
 
@@ -15,9 +17,9 @@ Máy dev: Ubuntu 24.04, repo tại `/home/it/Documents/ROBOT_HMI`.
 | `tools/ros-map/` | Luồng bản đồ `/map` (worker `rclpy` đọc trực tiếp qua DDS) |
 | `readme_ros.md` | Tài liệu đầy đủ về topic ROS, kiểu dữ liệu, sơ đồ; mục 0 là nhật ký thay đổi |
 
-Trong chế độ vận hành `remote`, bản đồ live của Navigation/Mapping lấy từ ROS 2 `/map` và vị trí robot lấy từ `/odom`; TF đưa pose về frame bản đồ khi cần. Client `mock` chỉ dùng cho phát triển/kiểm thử, còn bản đồ đã lưu là snapshot lịch sử được chọn riêng. Khi `/map` thiếu, live view chờ hoặc báo lỗi thay vì dùng lưới mock. `ROBOT_ADAPTER=mock` hiện mô phỏng phần điều khiển/quy trình và không thay thế hai nguồn dữ liệu ROS live này. Giới hạn đã xác nhận: `finish_mapping` của backend vẫn lưu grid từ mock adapter, nên map lịch sử mới lưu trong `remote` chưa bảo đảm là dữ liệu ROS; xem `OPTIMIZATION_BASELINE.md`.
+Trong chế độ vận hành `remote`, bản đồ live của Navigation/Mapping lấy từ ROS 2 `/map` và vị trí robot lấy từ `/odom`; TF đưa pose về frame bản đồ khi cần. Navigation remote chọn YAML/PGM thật từ `MAP_CATALOG_ROOT`, gửi đúng tên UI qua `/selected_map`; chỉ hiện sau hash map khớp + odom mới. SQL snapshot còn cho history/route/mission, không là nguồn danh sách Navigation remote. Khi `/map` thiếu, live view chờ hoặc báo lỗi thay vì dùng lưới mock. `ROBOT_ADAPTER=mock` hiện mô phỏng phần điều khiển/quy trình và không thay thế hai nguồn dữ liệu ROS live này. Giới hạn đã xác nhận: `finish_mapping` của backend vẫn lưu grid từ mock adapter, nên map lịch sử mới lưu trong `remote` chưa bảo đảm là dữ liệu ROS; xem `OPTIMIZATION_BASELINE.md`.
 
-## Git và branch (cập nhật 2026-10-27)
+## Git và branch (ghi nhận lịch sử 2026-10-27; kiểm git status trước khi pull)
 
 - Remote `origin`: `https://github.com/quac1605/ROBOT_HMI.git`. Branch: `main`, `combine`, `combinev2`, `hihi`, `codex/stage9-ubuntu`, `codex/combine-total`.
 - Branch đang làm: **`codex/combine-total`**, nhánh từ `combinev2`, gộp ROS bridge của `combinev2` với UI và camera của `combine`, có thêm `/map`.
@@ -25,12 +27,13 @@ Trong chế độ vận hành `remote`, bản đồ live của Navigation/Mappin
 - Thấy branch trên GitHub mà local không có: chạy `git fetch --prune` (git không tự cập nhật danh sách branch remote).
 - Lấy commit mới của nhánh đang làm: `git pull --ff-only`. Sau khi pull, nếu `ros2_ws/src/robot_hmi_msgs/msg/*.msg` có đổi thì build lại gói (xem mục "Một lần sau khi clone hoặc pull").
 
-## Hợp đồng topic ROS (trạng thái hiện tại, 2026-10-26)
+## Hợp đồng topic ROS (cập nhật 2026-11-13)
 
 | Topic | Chiều | Kiểu | Nội dung | Code |
 |---|---|---|---|---|
 | `/cmd_in` | HMI → robot (backend publish) | `robot_hmi_msgs/msg/CmdIn` | `{ target: PoseStamped[], mode: 'SLAM'\|'MANUAL'\|'AUTO'\|'STOP', joystick: { v_m, v_rad }, original_poss: PoseStamped }` | `packages/contracts/src/cmdIn.js`, `backend/src/services/cmdInService.js`, `backend/src/ros/rosbridgeGateway.js` |
-| `/map_name` | HMI → robot (backend publish) | `std_msgs/msg/String` | `data` là tên map đã nhập; node SLAM hiện chưa subscribe topic này | `backend/src/ros/rosbridgeGateway.js` |
+| `/selected_map` | HMI → robot | `std_msgs/msg/String` | Tên bản đồ đúng như UI, ví dụ `Phòng_B2`. Source robot đã có subscriber nhận tên; chưa nghiệm thu thực tế. `sent` khác `observed`, chưa có ACK ID | `filesystemMapCatalog.js`, `selectedMapService.js` |
+| `/map_name` | HMI → robot (backend publish) | `std_msgs/msg/String` | `data` là tên map đã nhập; node nghe_cmd_in.py đã subscribe; gửi trước SLAM | `backend/src/ros/rosbridgeGateway.js` |
 | `/cmd_vel` | ROS → HMI (backend subscribe) | `geometry_msgs/msg/Twist` | Lệnh vận tốc của node điều khiển (`mpc_controller`), không phải vận tốc đo: `linear.x` (m/s), `angular.z` (rad/s); quá 1500 ms thì giá trị hiển thị về 0 | `backend/config/ros_status.yaml`, `backend/src/services/rosStatusService.js` |
 | `/odom` | robot → HMI | `nav_msgs/msg/Odometry` | x, y, yaw; quyết định `rosConnected` | như trên |
 | `/tf`, `/tf_static` | robot → HMI | `tf2_msgs/msg/TFMessage` | Transform `map ← odom` để tính `mapPose` và vẽ robot lên `/map` | `backend/src/ros/rosTfTransforms.js`, `rosStatusService.js` |
@@ -42,7 +45,7 @@ Cách đọc nhanh:
 - Mode: bắt đầu mapping → `SLAM`; dừng/lưu mapping → `STOP`. Bật switch manual → `MANUAL`; tắt switch và trả lease → `AUTO`. Chọn điểm hiện tại hoặc đích cập nhật `original_poss`/`target` và phát `AUTO` ngay. "Yêu cầu dừng"/hủy nhiệm vụ → `STOP`. Chỉ `AUTO` có `target`; `AUTO` và `STOP` luôn gửi joystick 0.
 - `original_poss.header.stamp = 0` nghĩa là chưa chọn pose ban đầu. Chưa nhập thì tạo nhiệm vụ trả `409 ORIGINAL_POSITION_REQUIRED`.
 - Nhả joystick gửi stop với `keepMode: true`, giữ mode.
-- Khi rosbridge mở kết nối (cả lúc nối lại), `/cmd_in` phát `STOP` với target rỗng, không phát lại đích cũ; sau đó chỉ phát khi có lệnh được chấp nhận. HMI không dùng `physicalEstopActive`/`motionInhibited` để chặn gửi lệnh.
+- Khi rosbridge mở kết nối (cả lúc nối lại), `/cmd_in` phát `STOP` với target rỗng, không phát lại đích cũ; sau đó chỉ phát khi có lệnh được chấp nhận. STOP vẫn được gửi khi chưa đủ feedback; motion có guard riêng. `ROBOT_ADAPTER=mock` không vô hiệu hóa đường command rosbridge.
 - Thiếu TF `map ← odom` thì vẫn có X/Y/yaw dạng số nhưng `mapPose=null`, không vẽ robot lên bản đồ.
 - Phía robot phải theo hợp đồng này và build cùng bản `robot_hmi_msgs`. **Chưa xác nhận với nhóm robot.**
 - Chi tiết từng trường: `readme_ros.md` mục 3 và 4.
@@ -115,10 +118,11 @@ Mới nhất ở trên. Mỗi đợt ghi: ai, commit nào, đổi gì, và việ
 ## Một lần sau khi clone hoặc pull
 
 ```bash
-cd /home/it/Documents/ROBOT_HMI
+cd /home/vistar/projects/ROBOT_HMI
 
 # 1. Dependencies JS (khi package-lock.json đổi)
-conda activate robot-hmi
+source "$HOME/.nvm/nvm.sh"
+nvm use
 npm ci --prefix packages/contracts && npm ci --prefix packages/control-domain \
   && npm ci --prefix backend && npm ci --prefix frontend
 
@@ -131,9 +135,10 @@ source ros2_ws/install/setup.bash && ros2 interface show robot_hmi_msgs/msg/CmdI
 ## Luồng 1: Chỉ frontend, chế độ mock (không cần backend/DB/ROS)
 
 ```bash
-conda activate robot-hmi
-cd /home/it/Documents/ROBOT_HMI/frontend
-npm run dev            # frontend/.env.local đặt VITE_ROBOT_CLIENT=mock
+source "$HOME/.nvm/nvm.sh"
+nvm use
+cd /home/vistar/projects/ROBOT_HMI/frontend
+VITE_ROBOT_CLIENT=mock npm run dev
 ```
 
 ## Luồng 2: Frontend + backend + ROS (mỗi lệnh một terminal)
@@ -141,16 +146,17 @@ npm run dev            # frontend/.env.local đặt VITE_ROBOT_CLIENT=mock
 ```bash
 # T1: rosbridge (bỏ qua nếu ROSBRIDGE_URL để trống)
 #     Phải source cả ros2_ws, nếu không rosbridge không biết kiểu CmdIn và từ chối advertise /cmd_in
-cd /home/it/Documents/ROBOT_HMI
+cd /home/vistar/projects/ROBOT_HMI
 source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml      # :9090
+bash tools/run_rosbridge.sh      # một server :9090 cho mọi topic
 
 # T2: backend
-conda activate robot-hmi && cd /home/it/Documents/ROBOT_HMI
+source "$HOME/.nvm/nvm.sh" && cd /home/vistar/projects/ROBOT_HMI && nvm use
 node --env-file=backend/.env backend/src/server.js               # 127.0.0.1:3001
 
 # T3: frontend
-conda activate robot-hmi && cd /home/it/Documents/ROBOT_HMI/frontend
+source "$HOME/.nvm/nvm.sh" && cd /home/vistar/projects/ROBOT_HMI && nvm use
+cd frontend
 VITE_ROBOT_CLIENT=remote npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
@@ -167,7 +173,7 @@ ros2 run tf2_ros tf2_echo map odom                  # có transform thì robot m
 ```
 
 Phát thử chuỗi lệnh `/cmd_in` mà không cần giao diện (cần T1 đang chạy):
-`conda activate robot-hmi && cd /home/it/Documents/ROBOT_HMI/backend && node scripts/cmdin-demo.mjs ws://127.0.0.1:9090`.
+`source "$HOME/.nvm/nvm.sh" && cd /home/vistar/projects/ROBOT_HMI && nvm use && node backend/scripts/cmdin-demo.mjs ws://127.0.0.1:9090`.
 
 ## Luồng 3: Camera ROS thật (cần thêm)
 
@@ -179,12 +185,12 @@ bash tools/ros-camera/run_mediamtx.sh                                           
 source /opt/ros/jazzy/setup.bash && python3 -u tools/ros-camera/ros_camera_gateway.py   # gateway
 HTTPS=true VITE_ROBOT_CLIENT=remote npm run dev -- --host 127.0.0.1 --port 5173 --strictPort  # frontend (trong frontend/)
 ```
-Ảnh phải là `bgr8` 640×360. Truy cập từ máy khác trong LAN: xem `HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md` (đổi `/home/vistar/projects` thành `/home/it/Documents`).
+Ảnh phải là `bgr8` 640×360. Truy cập từ máy khác trong LAN: xem `HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md`; thay đường dẫn checkout theo máy triển khai.
 
 ## Database và tài khoản
 
 ```bash
-cd backend
+cd /home/vistar/projects/ROBOT_HMI/backend
 MIGRATE_DATABASE=true node --env-file=.env scripts/migrate.mjs     # → MIGRATION_CHECKED_OR_APPLIED
 
 read -rp 'User: ' PROVISION_ADMIN_USERNAME; read -rsp 'Pass: ' PROVISION_ADMIN_PASSWORD; echo
@@ -193,26 +199,30 @@ PROVISION_ADMIN=true node --env-file=.env scripts/provision-admin.mjs  # → ADM
 unset PROVISION_ADMIN_USERNAME PROVISION_ADMIN_PASSWORD
 ```
 - Username 3–64 ký tự `[A-Za-z0-9_-]`; mật khẩu ≥ 12 byte.
-- Script **không đổi mật khẩu** user đã tồn tại (`ADMIN_ALREADY_EXISTS_UNCHANGED`). Quên mật khẩu (DB dev): `sudo -u postgres psql -d robot_hmi_dev -c "DELETE FROM users WHERE username='...';"`, rồi tạo lại.
+- Script **không đổi mật khẩu** user đã tồn tại (`ADMIN_ALREADY_EXISTS_UNCHANGED`). Chưa có CLI đặt lại mật khẩu được kiểm chứng; không xóa user để chạy lại provision. Việc khôi phục tài khoản cần quy trình riêng giữ nguyên user ID, lịch sử và thu hồi session cũ.
 - Script migrate/provision cố ý ẩn lỗi. Lỗi thường gặp: `.env` chưa lưu hoặc còn trống, mật khẩu DB có ký tự đặc biệt làm hỏng URL, username quá ngắn.
 
 ## Test và lint
 
 ```bash
-cd backend && npm run test:unit                                          # không cần ROS, cần quyền bind loopback cho một số test
-cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live    # phát trên /hmi_ros_live_<pid>/..., không phát /cmd_in
-cd frontend && node --test test/*.mjs
-cd frontend && npm run lint -- --max-warnings=0
-cd frontend && VITE_ROBOT_CLIENT=mock npm run build                       # hoặc remote; build thiếu mode sẽ báo lỗi
-cd frontend && VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs
+# Chạy từng lệnh từ repo root; subshell giữ nguyên cwd sau mỗi lệnh.
+(cd backend && npm run test:unit)                                      # một số test cần bind loopback
+(cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live)   # chủ động phát topic test riêng
+(cd frontend && node --test test/*.mjs)
+(cd frontend && npm run lint -- --max-warnings=0)
+(cd frontend && VITE_ROBOT_CLIENT=mock npm run build)                   # hoặc remote
+(cd frontend && VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs)
 ```
 
 Baseline và kết quả kiểm chứng các tối ưu bước 0–5 được ghi trong `OPTIMIZATION_BASELINE.md`. Test trình duyệt cần Chromium và quyền mở cổng loopback `127.0.0.1:4173`. Kết quả đã xác minh ngày 2026-10-29 trên môi trường có quyền loopback: backend unit **36/36**, Node trong `docs/test/` **206/206**, Playwright **69/69** test đạt. Các test này không thay phép đo `/map` và `/odom` trên robot thật.
 
 ## Lưu ý
 
-- `ROBOT_ADAPTER` bị khoá cứng là `mock`, `hardwareReady=false`. Không dùng HMI để lái robot thật.
+- `ROBOT_ADAPTER` hiện là `mock`, `hardwareReady=false`, nhưng gateway rosbridge vẫn phát `/cmd_in` thật khi có `ROSBRIDGE_URL`. Không coi adapter mock là môi trường cách ly robot; dùng frontend mock hoặc fake rosbridge cho test.
 - Backend chỉ nghe loopback; Vite proxy `/api`, `/ws`, `/map-stream` vào `HMI_BACKEND_URL` (chỉ chấp nhận `127.0.0.1:3001`/`3002`).
 - `TRUST_LOOPBACK_PROXY=true` để tránh lỗi `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` khi chạy qua Vite proxy.
 - Không commit `.env`, chứng chỉ trong `tools/ros-camera/.local/`, `tools/ros-camera/.bin/`, hoặc `ros2_ws/build|install|log/`.
 - `original_position` chỉ nằm trong bộ nhớ backend: khởi động lại backend thì phải nhập lại trước nhiệm vụ đầu tiên.
+
+
+Kiểm chứng 12/11/2026: backend74, frontend10, docs Node216, Python3 và probe data-loading3 đạt. Chromium84 kịch bản đã có kết quả đạt (full run83 pass/1 cache504, suite lỗi chạy lại4/4). Chi tiết môi trường, giới hạn, số đo trước/sau ở OPTIMIZATION_BASELINE.md; không phải nghiệm thu robot thật.

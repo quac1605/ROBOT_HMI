@@ -1,6 +1,8 @@
 # Cài ROBOT_HMI trên máy Ubuntu 24.04 mới gắn trên robot
 
-**Ngày khảo sát source:** 03-11-2026. Tài liệu này dùng cho HMI web hiện tại, trạng thái ROS 2, bản đồ ROS và, khi có phần cứng, video hai camera. Nó không xác nhận khả năng điều khiển robot thật: <code>backend/src/config.js</code> chỉ chấp nhận <code>ROBOT_ADAPTER=mock</code>. Mọi kiểm tra topic bên dưới là quan sát thụ động hoặc kiểm thử phần mềm, không bấm joystick, chọn goal, kích hoạt mission hay tự phát lệnh vận tốc. Khi backend nối lại rosbridge, source tự phát một gói <code>/cmd_in</code> mode <code>STOP</code> với vận tốc 0; người vận hành cần biết điều này trước khi nối vào ROS graph của robot.
+**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi đúng tên UI qua `/selected_map` và có nút xóa map; SQL lịch sử vẫn được giữ. Đợt này không thêm migration.
+
+**Khảo sát cài máy:** 03-11-2026; luồng vận hành cập nhật 13-11-2026. Tài liệu này dùng cho HMI web hiện tại, trạng thái ROS 2, bản đồ ROS và, khi có phần cứng, video hai camera. Adapter workflow vẫn là <code>ROBOT_ADAPTER=mock</code>, nhưng đường <code>/cmd_in</code>, <code>/map_name</code>, <code>/selected_map</code> phát lệnh thật nếu nối rosbridge. Kiểm chứng mock không xác nhận hoạt động trên robot. Mọi kiểm tra topic bên dưới là quan sát thụ động hoặc kiểm thử phần mềm, không bấm joystick, chọn goal, kích hoạt mission hay tự phát lệnh vận tốc. Khi backend nối lại rosbridge, source tự phát một gói <code>/cmd_in</code> mode <code>STOP</code> với vận tốc 0; người vận hành cần biết điều này trước khi nối vào ROS graph của robot.
 
 **Trạng thái xác nhận:** checkout ROBOT_HMI dùng để khảo sát là <code>codex/combine-total</code> tại <code>8994721b12ee55604f5e194cc66dd8aee0cb326c</code>; local <code>origin/main</code> là <code>268693b</code>. **Ref triển khai chưa được chủ dự án xác nhận. Không chạy bước clone/checkout ROBOT_HMI cho đến khi điền ref đã chốt ở mục 1.** GPU NVIDIA Ampere và RAM 64 GB chưa cho biết CPU là <code>amd64</code> hay <code>arm64</code>. IP LAN, ROS domain/DDS, serial camera và các thiết bị cũng chưa xác nhận. Các lệnh cài có nhánh điều kiện theo kết quả kiểm tra trên máy mới; đừng lấy thông số của máy làm việc cũ.
 
@@ -649,7 +651,7 @@ Giữ <code>enable_cmd_vel: false</code> trong <code>ros2_amr_UI-main/src/human_
 
 ## 4. Cấu hình PostgreSQL, HMI, LAN HTTPS và dữ liệu
 
-Tạo database mới nếu chưa có dữ liệu phải giữ. Nếu chuyển từ máy cũ, cần bàn giao **cặp** PostgreSQL dump và <code>DATA_DIR</code> (asset bản đồ), cùng phiên bản schema; không chỉ chuyển database. Không đưa password, <code>SESSION_SECRET</code>, private key hay dump vào Git/tài liệu.
+Tạo database mới nếu chưa có dữ liệu phải giữ. Nếu chuyển từ máy cũ, cần bàn giao **cặp** PostgreSQL dump và <code>DATA_DIR</code> (asset bản đồ SQL), cùng phiên bản schema; không chỉ chuyển database. Bàn giao riêng cây bản đồ robot chứa YAML/PGM và <code>rtabmap.db</code> tới đường dẫn mà backend đặt trong <code>MAP_CATALOG_ROOT</code>. Danh sách Navigation remote đọc cây này; quyền chỉ đọc đủ để liệt kê/chọn, còn nút **× → Đồng ý** cần quyền xóa trên filesystem hoặc mount. Nếu chỉ đồng bộ một bản sao sang backend, việc xóa từ web chỉ tác động bản sao, phải thiết lập chiều đồng bộ xóa để cập nhật robot. Không đưa password, <code>SESSION_SECRET</code>, private key hay dump vào Git/tài liệu.
 
 ~~~bash
 sudo systemctl status postgresql --no-pager
@@ -685,9 +687,10 @@ TRUST_LOOPBACK_PROXY=true
 ROSBRIDGE_URL=ws://127.0.0.1:9090
 ROS_MAP_ENABLED=true
 ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
+MAP_CATALOG_ROOT=/home/vistar/ket_qua_g3/ban_do
 ~~~
 
-Các dòng trên là **mẫu khóa**, không copy nguyên placeholder vào <code>.env</code>. <code>APP_ORIGIN</code> phải đúng origin, không thêm <code>/login</code> hay dấu <code>/</code> cuối. <code>run_hmi_lan.sh</code> override <code>HOST</code>, <code>PORT</code>, <code>APP_ORIGIN</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>TRUST_LOOPBACK_PROXY</code> từ <code>HMI_LAN_IP</code>; vẫn ghi <code>.env</code> nhất quán để lệnh migration/kiểm config không mơ hồ. <code>ROSBRIDGE_URL</code> để trống thì không subscribe ROS hay publish <code>/cmd_in</code>; <code>ROS_MAP_ENABLED=false</code> thì không đọc <code>/map</code> live. <code>ROS_DOMAIN_ID</code> đặt ở shell của các tiến trình, không có trong <code>.env.example</code> hiện tại.
+Các dòng trên là **mẫu khóa**, không copy nguyên placeholder vào <code>.env</code>. <code>APP_ORIGIN</code> phải đúng origin, không thêm <code>/login</code> hay dấu <code>/</code> cuối. <code>run_hmi_lan.sh</code> override <code>HOST</code>, <code>PORT</code>, <code>APP_ORIGIN</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>TRUST_LOOPBACK_PROXY</code> từ <code>HMI_LAN_IP</code>; vẫn ghi <code>.env</code> nhất quán để lệnh migration/kiểm config không mơ hồ. <code>ROSBRIDGE_URL</code> để trống thì không subscribe ROS hay publish <code>/cmd_in</code>/<code>/selected_map</code>; <code>ROS_MAP_ENABLED=false</code> thì không đọc <code>/map</code> live. <code>MAP_CATALOG_ROOT</code> là cây bản đồ backend đọc được; nếu chạy backend trên máy khác, mount/sync cây bản đồ của robot tới đây. Từ 13/11/2026, <code>/selected_map</code> gửi đúng tên hiển thị trên UI, ví dụ <code>{"data":"Phòng_B2"}</code>; <code>ROBOT_MAP_ROOT</code> không còn dùng. Node robot tự tìm thư mục bản đồ theo tên. <code>ROS_DOMAIN_ID</code> đặt ở shell của các tiến trình, không có trong <code>.env.example</code> hiện tại.
 
 ~~~bash
 cd "$HOME/ROBOT_HMI"

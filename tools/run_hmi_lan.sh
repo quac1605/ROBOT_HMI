@@ -42,6 +42,11 @@ if ! command -v node >/dev/null 2>&1; then
   [[ -f "${NVM_DIR}/nvm.sh" ]] && source "${NVM_DIR}/nvm.sh"
 fi
 command -v node >/dev/null 2>&1 || { echo 'Node.js is not available.' >&2; exit 1; }
+required_node="$(cat "${ROOT}/.nvmrc")"
+if [[ "$(node --version)" != "v${required_node}" ]]; then
+  echo "Expected Node ${required_node} from .nvmrc. Run 'nvm use' in ${ROOT}, then retry." >&2
+  exit 1
+fi
 
 backend_pid=''
 frontend_pid=''

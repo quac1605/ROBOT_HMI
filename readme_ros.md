@@ -1,8 +1,10 @@
 # ROBOT_HMI ↔ ROS 2: đầu vào, đầu ra và giao tiếp
 
+**Cập nhật 13/11/2026:** `/selected_map` gửi đúng tên bản đồ hiển thị trên UI (`std_msgs/msg/String`), ví dụ `{"data":"Phòng_B2"}`. [Quickstart](OPERATIONS_QUICKSTART.md); báo cáo audit 11–12/11 ghi hợp đồng đường dẫn cũ.
+
 Tài liệu này mô tả dữ liệu trao đổi giữa HMI (backend Node.js và web frontend) và robot chạy **ROS 2 Jazzy**: topic nào HMI nhận, topic nào HMI gửi, kiểu dữ liệu từng topic, sơ đồ hệ thống và phương thức truyền tin trên từng chặng. NavigationPage hiển thị tọa độ/hướng từ `/odom` và đặt marker lên `/map` sau khi đổi hệ tọa độ bằng TF khi cần.
 
-**Nguồn dữ liệu vận hành:** màn hình live trong chế độ `remote` lấy lưới trực tiếp từ topic ROS 2 `/map` qua `occupancy_map_worker.py` và API `/api/ros-map`; pose/odom đến từ `/odom` qua rosbridge rồi tới `robot.state`. Bản đồ đã lưu là snapshot lịch sử được chọn riêng; client `mock` chỉ dùng để phát triển và kiểm thử. Nếu ROS `/map` chưa sẵn sàng, live view chờ hoặc báo lỗi, không thay bằng lưới mock. Việc frontend tạm dừng GET metadata `/api/ros-map` khi tab ẩn hoặc đang xem bản đồ đã lưu không dừng subscription `/map` của backend; khi trở lại live view, frontend refresh ngay. Để dùng hai nguồn ROS này cần bật `ROS_MAP_ENABLED=true`, cấu hình `ROSBRIDGE_URL` và có topic tương ứng. Các phép đo bằng mock trong `OPTIMIZATION_BASELINE.md` chỉ là fixture kiểm thử, không đo ROS thực.
+**Nguồn dữ liệu vận hành:** NavigationPage ở chế độ `remote` lấy danh sách bản đồ robot từ `MAP_CATALOG_ROOT` qua backend; khi người dùng xác nhận, HMI phát đúng tên bản đồ hiển thị trên UI qua `/selected_map`. Nền bản đồ vẫn đến trực tiếp từ ROS 2 `/map` qua `occupancy_map_worker.py` và API `/api/ros-map`; pose/odom đến từ `/odom` qua rosbridge rồi tới `robot.state`. HMI chỉ hiện nền khi `/map` mới có nội dung khớp YAML/PGM đã chọn và đã nhận `/odom` mới; pose cũ còn trong `robot.state` cũng được ẩn tới khi snapshot mới tới. Client `mock` chỉ dùng để phát triển và kiểm thử. Để dùng hai nguồn ROS này cần bật `ROS_MAP_ENABLED=true`, cấu hình `ROSBRIDGE_URL` và có topic tương ứng. Các phép đo bằng mock trong `OPTIMIZATION_BASELINE.md` chỉ là fixture kiểm thử, không đo ROS thực.
 
 **Giới hạn lưu bản đồ:** `finish_mapping` trên backend hiện lấy snapshot từ mock adapter, nên map lịch sử mới lưu ở chế độ `remote` chưa phản ánh chắc chắn ROS `/map`. Việc chuyển luồng lưu sang snapshot ROS cần thiết kế và kiểm thử riêng; chi tiết trong `OPTIMIZATION_BASELINE.md`.
 
@@ -87,8 +89,10 @@ Tên đặt theo góc nhìn của robot: `in` là robot nhận, `out` là robot 
 | Topic | Kiểu message ROS 2 | Thành phần HMI gửi | Dùng để |
 | --- | --- | --- | --- |
 | `/cmd_in` | `robot_hmi_msgs/msg/CmdIn` (message riêng, `ros2_ws/src/robot_hmi_msgs`) | backend `cmdInService` | Lệnh điều khiển: `target`, `mode`, `joystick`, `original_poss` |
+| `/map_name` | `std_msgs/msg/String` | backend `rosbridgeGateway` | Tên bản đồ người dùng nhập khi bắt đầu SLAM |
+| `/selected_map` | `std_msgs/msg/String` | backend `rosbridgeGateway` | Tên bản đồ đúng như hiển thị trên UI, ví dụ `Phòng_B2` |
 
-HMI không publish topic nào khác. Gateway camera chỉ đọc ảnh, không publish.
+Gateway camera chỉ đọc ảnh, không publish.
 
 ### 1.3 Đầu ra lên giao diện (backend → trình duyệt)
 
@@ -112,10 +116,10 @@ ROS 2 Jazzy                       Backend HMI (cùng máy Ubuntu)          Brows
                                         └─► sharedRobotState
 /map ─────────────────────────────► worker rclpy ── /api/ros-map + PNG ───► nền bản đồ Navigation/Mapping
 /image_front, /image_rear ────────► camera gateway ── RTP ── MediaMTX ───► WebRTC video
-/cmd_in ◄── rosbridge_server ◄──── cmdInService ◄── controlAuthority ◄── các thao tác được chấp nhận
+/cmd_in, /selected_map ◄── rosbridge_server ◄── HMI backend ◄── các thao tác được chấp nhận
 ```
 
-Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/cmd_in` và `/cmd_vel` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
+Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/cmd_vel`, `/cmd_in`, `/map_name` và `/selected_map` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
 
 ### 2.2 Luồng đầu vào: `/odom`, TF, `/map`, `/cmd_vel` → giao diện
 
@@ -207,7 +211,15 @@ Các trường `linear.y`, `linear.z`, `angular.x`, `angular.y` được bỏ qu
 
 ### 3.4 `/map`: `nav_msgs/msg/OccupancyGrid`
 
-`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. NavigationPage và MappingPage dùng lưới ROS trực tiếp trong live view của chế độ `remote`; bản đồ đã lưu là snapshot lịch sử do người dùng chọn, đồng thời vẫn hỗ trợ quy trình waypoint/nhiệm vụ hiện có.
+`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. MappingPage `remote` hiển thị `/map` live. NavigationPage `remote` chỉ hiển thị `/map` sau khi người dùng xác nhận một bản đồ từ filesystem, HMI gửi `/selected_map`, rồi nhận `/map` khớp nội dung và `/odom` mới. Snapshot SQL chỉ còn dùng cho lịch sử và các quy trình route/mission legacy; Navigation remote không liệt kê chúng.
+
+MappingPage (16/11/2026) giữ PNG đã giải mã gần nhất của cùng phiên khi `/map`
+gián đoạn; sau 3 giây không có message hợp lệ thì hiện cảnh báo dưới ảnh.
+`GET /api/ros-map` có `receivedAgeMs` (millisecond hoặc `null` nếu chưa từng
+nhận), tăng khi nguồn im lặng và về gần 0 khi nhận cả map mới lẫn map cùng
+revision. Khi nguồn trở lại, cảnh báo tự hết; ảnh mới thay thế sau khi tải
+xong. Dừng/đổi phiên/rời trang bỏ cache. Navigation vẫn theo điều kiện chọn
+map của mục 4.2a. Xem [chi tiết giữ ảnh](tools/ros-map/README.md).
 
 ### 3.5 `/image_front`, `/image_rear`: `sensor_msgs/msg/Image`
 
@@ -312,6 +324,20 @@ Quy tắc chuyển `mode`: lựa chọn của người dùng đổi mode; kết 
 - `POST /api/control/stop` thiếu `keepMode` (hoặc `false`) luôn là người dùng chọn dừng → `stop`. Frontend chỉ gửi `keepMode: true` khi lý do dừng không phải nút dừng/phím Space (`stopOptionsForReason` trong `frontend/src/utils/controlStopAction.js`).
 - Từ lúc backend khởi động tới lệnh điều khiển đầu tiên, không có gói nào được phát.
 
+### 4.2a Chọn bản đồ thực cho NavigationPage
+
+Backend đọc `MAP_CATALOG_ROOT` (mặc định trên máy hiện tại: `/home/vistar/ket_qua_g3/ban_do`) qua `GET /api/navigation/maps`. Mỗi thư mục bản đồ có `map.yaml` và ảnh P5 PGM mà trường `image` trong YAML tham chiếu; hai file này được liệt kê thành **một** bản đồ, ID ổn định là đường dẫn YAML tương đối như `test/map.yaml`. File tạm, YAML hỏng, thiếu ảnh hoặc PGM chưa ghi đủ raster không xuất hiện trong danh sách. Định dạng ảnh khác hiện chưa được nhận vì node robot hiện dùng PGM. Nút làm mới tải lại filesystem; nút **Dừng** ở Mapping chỉ gửi STOP, robot có thể còn đang lưu, nên chỉ coi bản đồ mới là sẵn sàng khi YAML và ảnh đã được ghi xong và hiện trong danh sách.
+
+Khi xác nhận một ID, `POST /api/navigation/maps/select` kiểm tra lại file, gửi `/cmd_in` `STOP` để xóa đích/pose của bản đồ cũ, rồi phát `/selected_map` qua kết nối rosbridge chung. Hợp đồng từ 13/11/2026: `std_msgs/msg/String`, `data` là **đúng tên hiển thị trong danh sách UI**, lấy từ trường `name` của catalog đã kiểm tra; giữ nguyên chữ hoa/thường, Unicode và khoảng trắng. Ví dụ ID `Phòng_B2/map.yaml` có tên `Phòng_B2` sẽ gửi `{"data":"Phòng_B2"}`; file root `tang_1.yaml` có tên UI `tang_1` sẽ gửi `{"data":"tang_1"}`. HTTP vẫn nhận `mapId` để backend xác minh YAML/PGM; browser không tự quyết định payload ROS. `ROBOT_MAP_ROOT` không còn được sử dụng. Nếu backend ở máy khác, mount/sync cây thư mục robot tới `MAP_CATALOG_ROOT`; node robot tự ánh xạ tên nhận được tới bộ file của nó. Chỉ có rosbridge không đủ để đọc filesystem robot.
+
+Response `status: sent` chỉ có nghĩa rosbridge đã nhận gói publish, **không phải robot đã tải bản đồ**. `GET /api/navigation/maps/selection/:selectionId` theo dõi `/map` và `/odom` mới trên cùng lần kết nối. `mapMatched` chỉ thành true khi hash của lưới OccupancyGrid (ô và hình học) trùng bản đồ trinary tính từ YAML/PGM đã chọn; `observed` cần cả `mapMatched` và `/odom` mới. `/map` cũ có nội dung khác không mở khóa giao diện. Hash không chứng minh node đã nhận lệnh, đã nạp đúng `rtabmap.db` hay định vị đúng nếu hai bản đồ có nội dung trùng nhau; để xác nhận những điều đó cần robot phản hồi ID phiên/đường dẫn. Nếu mất rosbridge hoặc cửa sổ khác chọn bản đồ mới, trạng thái chuyển `interrupted` hoặc `superseded` và trang ẩn bản đồ cũ. Selection poll 1 s khi chờ, 5 s sau observed; hidden tab ngừng, khi hiện/focus kiểm ngay. Phát hiện thay thế có thể trễ khoảng 5 s + HTTP; không thay freshness/STOP của control.
+
+Nút **Chọn điểm hiện tại** có thể gửi `AUTO` qua `/cmd_in` ngay sau khi `/selected_map` được gửi, kể cả trước `/odom`; gói này không có đích và vận tốc bằng 0. Việc nhấn/kéo để đặt pose trên bản đồ chỉ khả dụng sau khi `/map` khớp và `/odom` mới tới. Cách này tránh vòng chờ khi robot chỉ bắt đầu phát `/odom` sau lệnh `AUTO`.
+
+**Đối chiếu source robot 13/11/2026:** `goi_nhom_dien_tu/ros2_robot/nghe_cmd_in.py` đã có subscriber `/selected_map`; `on_selected` nhận tên và `map_dir_of` tìm thư mục `ban_do/<tên>`. Layout robot chuẩn `<tên>/map.yaml` khớp tên trên UI. Với layout khác như YAML ở root hoặc nhiều YAML trong một thư mục, phía robot cần ánh xạ tên UI tương ứng. Chưa kiểm chứng trên robot đang chạy. Robot hiện dùng `rtabmap.db` khi chạy localization; một thư mục chỉ có YAML và ảnh đủ để hiện trong danh sách nhưng có thể chưa đủ để chạy AUTO trên node hiện tại.
+
+PostgreSQL vẫn giữ `maps`, `map_revisions`, `map_assets` và `DATA_DIR` cho API route/mission/activation cũ và dữ liệu lịch sử. Chúng **không** là nguồn danh sách có thể chọn trên NavigationPage remote. `mapping_sessions`, jobs, users và phiên đăng nhập tiếp tục dùng SQL. Chưa có migration DROP vì `routes` và `missions` còn khóa ngoại tới `map_revisions` và có dữ liệu bản đồ cũ cần giữ.
+
 ### 4.3 Vận tốc khi lái bằng joystick
 
 | Hướng | `linear` (m/s) | `angular` (rad/s) |
@@ -347,6 +373,7 @@ Các trường trong `payload` (`packages/contracts/src/robotState.js`) liên qu
 | `pose` | `{ frameId, x, y, yaw }` hoặc `null` | `/odom` gốc; `null` khi chưa từng nhận |
 | `mapPose` | `{ frameId, x, y, yaw }` hoặc `null` | Pose đổi sang frame `map` bằng `/tf`/`/tf_static`; `null` khi chưa đủ dữ liệu hoặc pose quá hạn |
 | `poseSourceUpdateAgeMs` | số (ms) hoặc `null` | Thời gian kể từ `/odom` cuối |
+| `poseObservationSequence` | số nguyên | Tăng với mỗi `/odom` hợp lệ; Navigation dùng để ẩn snapshot pose cũ khi đổi bản đồ |
 | `velocity` | `{ linearX, angularZ }` | `/cmd_vel`; về `0` khi `/cmd_vel` quá hạn |
 
 ---
@@ -373,8 +400,10 @@ Tin backend gửi tới rosbridge:
 { "op": "subscribe", "id": "hmi:/cmd_vel", "topic": "/cmd_vel",
   "type": "geometry_msgs/msg/Twist", "throttle_rate": 50, "queue_length": 1 }
 
-// Khai báo sẽ phát /cmd_in (gửi lại sau mỗi lần nối)
+// Khai báo các topic điều khiển (gửi lại sau mỗi lần nối)
 { "op": "advertise", "id": "hmi:/cmd_in", "topic": "/cmd_in", "type": "robot_hmi_msgs/msg/CmdIn" }
+{ "op": "advertise", "id": "hmi:/map_name", "topic": "/map_name", "type": "std_msgs/msg/String" }
+{ "op": "advertise", "id": "hmi:/selected_map", "topic": "/selected_map", "type": "std_msgs/msg/String" }
 
 // Phát một gói /cmd_in
 { "op": "publish", "topic": "/cmd_in",
@@ -382,6 +411,8 @@ Tin backend gửi tới rosbridge:
            "original_poss": { "header": { "stamp": { "sec": 0, "nanosec": 0 }, "frame_id": "map" },
                               "pose": { "position": { "x": 0, "y": 0, "z": 0 },
                                         "orientation": { "x": 0, "y": 0, "z": 0, "w": 1 } } } } }
+{ "op": "publish", "topic": "/selected_map",
+  "msg": { "data": "test" } }
 ```
 
 Tin rosbridge gửi về backend:
@@ -410,7 +441,7 @@ Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau mộ
 ### 5.3 Mất và nối lại kết nối rosbridge
 
 - Client thử nối lại sau `bridge.reconnect_ms` (2000 ms) cho tới khi được.
-- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và `/cmd_in`.
+- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_vel`, `/tf`, `/tf_static`, `/cmd_in`, `/map_name` và `/selected_map`.
 - Gói `/cmd_in` phát trong lúc mất kết nối bị bỏ, không xếp hàng.
 - Khi bắt đầu hoặc nối lại kết nối, backend phát `STOP`, joystick `(0; 0)`, `target=[]` và xóa mode/target đang lưu trong `cmdInService`. Không phát lại lệnh `AUTO` hoặc `MANUAL` cũ; người dùng phải chọn mode hoặc gửi đích mới.
 
@@ -421,6 +452,7 @@ Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau mộ
 | `/ws` | WebSocket, JSON có `version`, `type`, `sequence` | `robot.state`, `control.*` (quyền lái, heartbeat mỗi 100 ms), `teleop.velocity` (joystick, mỗi 50 ms) |
 | `POST /api/control/lease` | HTTP JSON | Xin quyền lái (tối đa 15 giây, không tự gia hạn) |
 | `POST /api/control/stop` | HTTP JSON | Yêu cầu dừng |
+| `GET /api/navigation/maps`, `POST /api/navigation/maps/select`, `GET /api/navigation/maps/selection/:id` | HTTP JSON | Danh sách file bản đồ, gửi lựa chọn, theo dõi `/map` khớp và `/odom` mới |
 | `POST /api/missions`, `POST /api/missions/:id/cancel` | HTTP JSON | Tạo, hủy nhiệm vụ đi đến đích |
 
 Kênh `/ws` giới hạn 30 tin nhắn mỗi giây cho mỗi kết nối. Lái tay: mất lệnh joystick quá 300 ms thì quyền lái bị thu hồi.

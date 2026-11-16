@@ -6,12 +6,15 @@ import Map2D from '../map/Map2D.jsx';
 import { useNavigationManualState } from '../control/NavigationControlContext.js';
 import { useNavigationWorkflowStore } from '../../state/navigationWorkflowStore.js';
 
-export default function RosNavigationWorkspace({ model, selectionMode, initialPosition, onInitialPoseSelect, onGoalSelected }) {
+export default function RosNavigationWorkspace({ model, selectionMode, initialPosition, onInitialPoseSelect, onGoalSelected,
+  hideRobotPose = false }) {
   const manualEnabled = useNavigationManualState();
   const goal = useNavigationWorkflowStore(state => state.routeDraft.poses[0] || null);
   const snapshot = useRobotStore(state => state.snapshot);
   const { stale } = useRobotFreshness(2000);
-  const { pose, reason } = resolveRosMapPose(snapshot, model.geometry, { transportStale: stale });
+  const { pose, reason } = resolveRosMapPose(
+    hideRobotPose ? { ...snapshot, pose: null, mapPose: null } : snapshot,
+    model.geometry, { transportStale: stale });
   const poseQuality = snapshot?.localization?.status === 'lost' ? 'lost' : 'odom';
 
   const message = {

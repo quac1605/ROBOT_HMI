@@ -84,6 +84,7 @@ export function createMockRobotClient() {
   let loginSequence = 0;
   let controlSessionId = null; // Session nội bộ của client hiện tại
   let originalPosition = null; // Ước lượng vị trí ban đầu cho nhiệm vụ auto tiếp theo.
+  let robotMapSelection = null;
   const subscriptions = new Set();
   const connectionListeners = new Set();
   const sharedRobotState = createSharedRobotState(initialState());
@@ -220,6 +221,7 @@ export function createMockRobotClient() {
     mapActivationService.clear();
     routeService.clear();
     mappingService.reset();
+    robotMapSelection = null;
     idempotency.clear();
     jobService.clear();
     telemetry.reset();
@@ -266,6 +268,33 @@ export function createMockRobotClient() {
     getDemoScenario() { requireAuthenticated(); return telemetry.getScenario(); },
     setDemoMissionScenario(name) { requireAuthenticated(); missionService.setScenario(name); },
     listMaps() { return validatedCall(ListMapsResponseSchema, () => mappingService.listMaps()); },
+    async listRobotMaps() {
+      requireAuthenticated();
+      const maps = await mappingService.listMaps();
+      return {
+        maps: maps.filter(map => map.status === 'ready').map(map => ({ id: map.id, name: map.name })),
+        invalidCount: 0,
+      };
+    },
+    async selectRobotMap({ mapId }) {
+      requireAuthenticated();
+      const maps = await mappingService.listMaps();
+      if (!maps.some(map => map.id === mapId && map.status === 'ready')) {
+        throw navigationError('MAP_NOT_FOUND', 'Bản đồ không còn trong danh mục.');
+      }
+      robotMapSelection = {
+        mapId, selectionId: crypto.randomUUID(), status: 'observed',
+        mapObserved: true, odomObserved: true,
+      };
+      return { ...robotMapSelection };
+    },
+    async getRobotMapSelection(selectionId) {
+      requireAuthenticated();
+      if (robotMapSelection?.selectionId !== selectionId) {
+        throw navigationError('SELECTION_NOT_FOUND', 'Lựa chọn bản đồ không tồn tại.');
+      }
+      return { ...robotMapSelection };
+    },
     getMap(id, revision) { return validatedCall(GetMapResponseSchema, () => mappingService.getMap(id, revision)); },
     getMapGrid(context) {
       return validatedCall(MapGridSnapshotSchema, async () => {

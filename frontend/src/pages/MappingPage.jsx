@@ -17,7 +17,7 @@ import { useRobotClient } from '../hooks/useRobotClient.js';
 import { useControlActions } from '../hooks/useControlActions.js';
 import { useControlStore } from '../state/controlStore.js';
 import { useMapGrid } from '../hooks/useMapGrid.js';
-import { useRosMap } from '../hooks/useRosMap.js';
+import { useMappingRosMap } from '../hooks/useMappingRosMap.js';
 import { useOccupancyRaster } from '../hooks/useOccupancyRaster.js';
 import { useRobotFreshness } from '../hooks/useRobotFreshness.js';
 import { useRobotStore } from '../stores/robotStore.js';
@@ -27,7 +27,6 @@ import { resolveVisiblePose } from '../utils/mapCoordinates.js';
 import { sameMapContext } from '../utils/mapRenderModel.js';
 import { resolvePoseQuality } from '../utils/poseQuality.js';
 import { resolveRosMapPose } from '../utils/rosMapPose.js';
-import { rosMapMatchesSession } from '../utils/rosMapSessionEvidence.js';
 
 async function trackAcceptedFinish(client, attempt, response) {
   const workflow = useMappingWorkflowStore.getState();
@@ -189,8 +188,11 @@ export default function MappingPage() {
     expectedFrameId: 'map',
   });
   const { raster, rasterError } = useOccupancyRaster(normalizedGrid);
-  const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } =
-    useRosMap(Boolean(session) && viewerContext?.kind !== 'saved');
+  const { model: rosMapModel, metadata: rosMapMetadata, warning: rosMapWarning,
+    admitted: rosMapBelongsToSession, current: rosMapCurrent } = useMappingRosMap({
+    enabled: Boolean(session) && viewerContext?.kind !== 'saved',
+    sessionId: session?.mappingSessionId, startEvidence, remote: client.kind === 'remote',
+  });
 
   // Chỉ tạo renderModel khi raster khớp với nguồn lưới đang được phép hiển thị.
   const renderModel = useMemo(() => {
@@ -214,17 +216,14 @@ export default function MappingPage() {
 
   // Bản đồ /map được hiển thị cho màn hình live; pose /odom chỉ được vẽ
   // sau khi đã ở cùng frame (trực tiếp hoặc qua TF do backend cung cấp).
-  // A new session may begin while the previous /map revision is still cached.
-  // Match the first post-Start map observation before rendering it. Older
-  // recovered sessions with unknown evidence may still show the live map.
-  const rosMapBelongsToSession = client.kind !== 'remote' ||
-    rosMapMatchesSession(startEvidence, rosMapModel?.gridRevision);
+  // The hook admits and retains decoded frames within this session. Temporary
+  // source loss or evidence/metadata polling skew must not unmount the viewer.
   const showingRosMap = Boolean(session && rosMapModel &&
-    viewerContext?.kind !== 'saved' && rosMapBelongsToSession);
+    viewerContext?.kind !== 'saved');
   const displayedModel = showingRosMap ? rosMapModel : gridContext ? renderModel : null;
   const rosPose = resolveRosMapPose(snapshot, rosMapModel?.geometry, { transportStale });
   const displayedPose = showingRosMap
-    ? rosPose.pose
+    ? rosMapCurrent ? rosPose.pose : null
     : visiblePose;
 
   const poseQuality = showingRosMap && displayedPose
@@ -534,8 +533,6 @@ export default function MappingPage() {
         {lastError && <Alert severity="error">Lỗi quy trình: {lastError.message || String(lastError)}</Alert>}
         {gridError && <Alert severity="warning">Lỗi dữ liệu lưới: {gridError.message}</Alert>}
         {rasterError && <Alert severity="error">Lỗi render ảnh: {rasterError.message}</Alert>}
-        {rosMapError && session && viewerContext?.kind !== 'saved' &&
-          <Alert severity="warning">Không đọc được bản đồ ROS /map: {rosMapError.message}</Alert>}
         {client.kind === 'remote' && session && startEvidence?.status === 'pending' &&
           <Alert severity="info">Đã gửi lệnh SLAM; đang chờ dữ liệu mới sau lệnh: /odom {startEvidence.odomSeen ? '✓' : '…'}, /map {startEvidence.mapSeen ? '✓' : '…'}.</Alert>}
         {client.kind === 'remote' && session && startEvidence?.status === 'observed' &&
@@ -615,6 +612,10 @@ export default function MappingPage() {
                   </Typography>
                 </Box>
               )}
+              {rosMapWarning && session && viewerContext?.kind !== 'saved' &&
+                <Alert severity="warning" data-testid="mapping-ros-map-warning" sx={{ mt: 1 }}>
+                  {rosMapWarning}
+                </Alert>}
             </CardContent>
           </Card>
           <Stack spacing={2} sx={{ minWidth: 0 }}>

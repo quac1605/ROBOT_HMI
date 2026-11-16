@@ -177,7 +177,9 @@ test('remote Mapping reads only ROS map live and still opens saved history', asy
 
     await page.getByRole('tab', { name: 'Tạo bản đồ' }).click();
     await page.waitForURL('**/mapping');
-    await page.getByText('Đang chờ dữ liệu ROS /map…').waitFor();
+    // A live remote session waits for its own post-Start map evidence, even
+    // before metadata arrives. Keep asserting no fallback mock grid below.
+    await page.getByText('Đang chờ bản đồ /map mới của phiên SLAM này…').waitFor();
     await page.waitForFunction(() => window.mappingSourceAudit.rosReads > 0);
     assert.deepEqual(await page.evaluate(() => ({
       gridReads: window.mappingSourceAudit.gridReads,
@@ -204,7 +206,7 @@ test('remote Mapping reads only ROS map live and still opens saved history', asy
       const { useMappingWorkflowStore } = await import('/src/state/mappingWorkflowStore.js');
       useMappingWorkflowStore.getState().setSession(window.mappingSourceAudit.session);
     });
-    await page.getByText('Đang chờ dữ liệu ROS /map…').waitFor();
+    await page.getByText('Đang chờ bản đồ /map mới của phiên SLAM này…').waitFor();
     assert.equal(await page.getByTestId('map2d-raster').count(), 0);
     assert.deepEqual(await page.evaluate(() => ({
       gridReads: window.mappingSourceAudit.gridReads,

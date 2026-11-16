@@ -213,6 +213,7 @@ test('mapping Start with no /odom sends /map_name before one zero-velocity SLAM 
         assert.deepEqual(h.advertised.map(({ topic, type }) => ({ topic, type })), [
             { topic: '/cmd_in', type: 'robot_hmi_msgs/msg/CmdIn' },
             { topic: MAP_NAME_TOPIC, type: MAP_NAME_ROS_TYPE },
+            { topic: '/selected_map', type: 'std_msgs/msg/String' },
         ]);
         assert.deepEqual(h.sent.map(({ topic }) => topic), ['/map_name', '/cmd_in']);
         assert.deepEqual(h.sent[0].msg, { data: 'Tang 1' });

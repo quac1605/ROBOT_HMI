@@ -8,6 +8,8 @@ import { loadRosStatusSpec } from './rosStatusSpec.js';
 
 export const MAP_NAME_TOPIC = '/map_name';
 export const MAP_NAME_ROS_TYPE = 'std_msgs/msg/String';
+export const SELECTED_MAP_TOPIC = '/selected_map';
+export const SELECTED_MAP_ROS_TYPE = 'std_msgs/msg/String';
 
 export function createRosbridgeCommandGateway({ client, onReconnect = null }) {
     let disposed = false;
@@ -20,6 +22,7 @@ export function createRosbridgeCommandGateway({ client, onReconnect = null }) {
         },
     });
     client.advertise(MAP_NAME_TOPIC, { type: MAP_NAME_ROS_TYPE });
+    client.advertise(SELECTED_MAP_TOPIC, { type: SELECTED_MAP_ROS_TYPE });
     return {
         publishCmdIn(message) {
             if (disposed) return false;
@@ -29,6 +32,14 @@ export function createRosbridgeCommandGateway({ client, onReconnect = null }) {
             if (disposed) return false;
             const checked = StartMappingRequestSchema.shape.name.parse(name);
             return client.publish(MAP_NAME_TOPIC, { data: checked });
+        },
+        publishSelectedMap(name) {
+            if (disposed) return false;
+            if (typeof name !== 'string' || !name.trim() || name.length > 1024 ||
+                name.includes('\0') || name.startsWith('/') || name.includes('\\')) {
+                throw new TypeError('INVALID_SELECTED_MAP_NAME');
+            }
+            return client.publish(SELECTED_MAP_TOPIC, { data: name });
         },
         dispose() { disposed = true; },
     };
@@ -72,6 +83,7 @@ export function createRosbridgeGateway({
     };
     return {
         cmdInService, rosStatusService, slamCommand,
+        publishSelectedMap: name => commands?.publishSelectedMap(name) === true,
         hasClient: Boolean(client),
         isConnected: () => client?.isConnected() === true,
         getConnectionEpoch: () => client?.getConnectionEpoch() ?? 0,

@@ -1,10 +1,20 @@
 # Frontend Robot HMI
 
+**Cập nhật 13/11/2026:** [Quickstart](../OPERATIONS_QUICKSTART.md), [audit](../CODEBASE_OPTIMIZATION_AUDIT.md), [kết quả đo](../OPTIMIZATION_BASELINE.md).
+
 ## Nguồn dữ liệu vận hành
 
-Ở chế độ `remote`, màn hình live Navigation và Mapping lấy lưới từ ROS 2 `/map` qua backend `/api/ros-map`; vị trí robot đến từ `/odom` qua `robot.state`, được đổi frame bằng TF khi cần vẽ trên bản đồ. Nếu `/map` chưa sẵn sàng, màn hình live hiển thị trạng thái chờ/lỗi thay vì lấy lưới mock thay thế. Bản đồ đã lưu là snapshot lịch sử được chọn riêng. Chế độ `mock` dành cho phát triển và kiểm thử; để vận hành với ROS cần cấu hình `ROS_MAP_ENABLED=true`, `ROSBRIDGE_URL` và các topic tương ứng.
+Ở chế độ `remote`, màn hình live Navigation và Mapping lấy lưới từ ROS 2 `/map` qua backend `/api/ros-map`; vị trí robot đến từ `/odom` qua `robot.state`, được đổi frame bằng TF khi cần vẽ trên bản đồ. Nếu `/map` chưa sẵn sàng, màn hình live hiển thị trạng thái chờ/lỗi. Navigation remote liệt kê YAML/PGM thực từ `MAP_CATALOG_ROOT`; chọn tên rồi bấm **Xác nhận chọn bản đồ** để gửi đúng tên đang hiển thị qua `/selected_map` (`std_msgs/msg/String`, ví dụ `{"data":"Phòng_B2"}`). Chỉ hiển thị lưới sau khi map hash khớp và `/odom` mới. Nút **×** trong danh sách mở hộp xác nhận: **Hủy** giữ nguyên map, **Đồng ý** xóa bộ file qua API backend; xóa cần quyền ghi trên `MAP_CATALOG_ROOT`. Snapshot SQL còn phục vụ lịch sử/route/mission; không dùng làm danh sách Navigation remote. Chế độ `mock` dành cho phát triển và kiểm thử; để vận hành với ROS cần cấu hình `ROS_MAP_ENABLED=true`, `ROSBRIDGE_URL` và các topic tương ứng.
 
 Giới hạn hiện tại: backend `finish_mapping` vẫn lưu lưới do mock adapter tạo, nên bản đồ lịch sử mới lưu trong `remote` chưa bảo đảm là snapshot của `/map`. Xem bằng chứng và hướng xử lý trong `../OPTIMIZATION_BASELINE.md`.
+
+MappingPage từ 16/11/2026 giữ PNG đã giải mã gần nhất trong từng phiên khi
+`/map` gián đoạn, cảnh báo dưới ảnh sau 3 giây và tự phục hồi khi có dữ liệu
+mới. Tuổi dữ liệu dựa trên `receivedAgeMs` từ backend, kể cả khi revision
+không đổi. Dừng/đổi phiên/rời trang giải phóng ảnh, request và timer; Navigation
+vẫn dùng điều kiện chọn map hiện có. Kiểm thử browser:
+`VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs mappingRosRetention.spec.js`
+(chạy từ `frontend`).
 
 ## Chạy mock để phát triển và kiểm thử
 
@@ -13,7 +23,7 @@ Menu ngang có hai trang:
 - `/navigation`: điều hướng, trạng thái robot, camera trước/sau, trạng thái cử chỉ và điều khiển manual của `combine`.
 - `/mapping`: tạo/lưu bản đồ và xem camera trước/sau. Camera không bị tháo khi phiên bắt đầu hoặc kết thúc.
 
-Các đường dẫn cũ `/teleop`, `/status` và `/gesture` chuyển tới `/navigation`. Trạng thái cử chỉ hiện chỉ là giao diện chờ dữ liệu nhận diện, không phát lệnh lái.
+Các đường dẫn cũ `/teleop`, `/status` và `/gesture` chuyển tới `/navigation`. Trạng thái cử chỉ hiển thị `/gesture` trên NavigationCameraPanel, không phát lệnh lái. Trang GestureDetection cũ không còn được router sử dụng và đã bỏ.
 Đăng nhập mock bằng `admin` / `demo-only`.
 
 Từ thư mục gốc repository, cài dependencies của các package dùng chung và frontend:
@@ -65,9 +75,11 @@ VITE_ROBOT_CLIENT=remote npm run build
 VITE_ROBOT_CLIENT=mock node ../docs/test/scripts/run_browser_tests.mjs
 ```
 
+Selection status poll 1 s khi `sent`, 5 s khi `observed`; hidden tab dừng, focus kiểm ngay. MappingPage vẫn eager để rời Navigation nhả joystick ngay.
+
 Các test Node của frontend nằm trong `test/`. Bộ Playwright dùng `playwright.config.js` và các kịch bản trong `../docs/test/browser/`; lệnh trên cần Chromium và quyền mở cổng loopback `127.0.0.1:4173`. Các test tích hợp Node khác nằm trong `../docs/test/`. Kết quả baseline, phép đo sau tối ưu và giới hạn kiểm chứng được ghi trong `../OPTIMIZATION_BASELINE.md`.
 
-Lần kiểm chứng cuối ngày 2026-10-29 trên môi trường cho phép bind loopback: Playwright **69/69** test (gồm hai kịch bản route tải chậm), backend unit **36/36** test và Node trong `docs/test/` **206/206** test đạt.
+Ghi nhận lịch sử ngày 2026-10-29 trên môi trường cho phép bind loopback: Playwright **69/69** test (gồm hai kịch bản route tải chậm), backend unit **36/36** test và Node trong `docs/test/` **206/206** test đạt.
 
 Test riêng số lời gọi catalog/grid và polling ROS cần Vite mock với test controls. Chạy hai lệnh sau ở hai terminal trong `frontend`:
 
@@ -89,3 +101,6 @@ npm ci --prefix frontend --include=dev
 cd frontend
 VITE_ROBOT_CLIENT=mock npm run dev
 ```
+
+
+Kiểm chứng 12/11/2026: backend74, frontend10, docs Node216, Python3 và probe data-loading3 đạt. Chromium84 kịch bản đã có kết quả đạt (full run83 pass/1 cache504, suite lỗi chạy lại4/4). Chi tiết môi trường, giới hạn, số đo trước/sau ở OPTIMIZATION_BASELINE.md; không phải nghiệm thu robot thật.

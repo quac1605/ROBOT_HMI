@@ -19,6 +19,7 @@ function parseWorkerMap(value) {
     const counts = value?.counts;
     const cells = geometry?.width * geometry?.height;
     if (!/^[a-f0-9]{32}$/.test(value?.revision) ||
+        !/^[a-f0-9]{64}$/.test(value?.contentHash) ||
         typeof geometry?.frameId !== 'string' || !geometry.frameId ||
         !Number.isInteger(geometry?.width) || !Number.isInteger(geometry?.height) ||
         geometry.width < 1 || geometry.height < 1 || cells > 12_000_000 ||
@@ -41,6 +42,7 @@ function parseWorkerMap(value) {
             status: 'ready', topic: '/map', revision: value.revision,
             geometry, stamp: value.stamp, mapLoadTime: value.mapLoadTime, counts,
         },
+        contentHash: value.contentHash,
         image,
     };
 }
@@ -51,6 +53,7 @@ export function createRosMapService({
     logger,
     spawnImpl = spawn,
     restartMs = 2000,
+    now = () => performance.now(),
 }) {
     let child = null;
     let retryTimer = null;
@@ -58,6 +61,7 @@ export function createRosMapService({
     let started = false;
     let status = enabled ? 'waiting' : 'disabled';
     let latest = null;
+    let lastReceivedAt = null;
     let observationSequence = 0;
     const images = new Map();
     let cacheBytes = 0;
@@ -119,12 +123,16 @@ export function createRosMapService({
                     return;
                 }
                 if (value?.type === 'map_observed') {
-                    if (latest) observationSequence++;
+                    if (latest) {
+                        observationSequence++;
+                        lastReceivedAt = now();
+                    }
                     return;
                 }
                 const next = parseWorkerMap(value);
                 latest = next;
                 observationSequence++;
+                lastReceivedAt = now();
                 retainImage(next.metadata.revision, next.image);
                 status = 'ready';
                 logger?.info({ revision: latest.metadata.revision,
@@ -162,9 +170,14 @@ export function createRosMapService({
             launch();
         },
         getMetadata() {
-            return latest ? structuredClone(latest.metadata) : { status };
+            // Arrival age changes even when the grid/revision does not. Keep it
+            // after source loss so the UI can label its last rendered frame.
+            const receivedAgeMs = lastReceivedAt === null ? null :
+                Math.max(0, now() - lastReceivedAt);
+            return { ...(latest ? structuredClone(latest.metadata) : { status }), receivedAgeMs };
         },
         getObservationSequence() { return observationSequence; },
+        getContentHash() { return latest?.contentHash ?? null; },
         getImage(revision) {
             return images.get(revision) ?? null;
         },
@@ -175,6 +188,7 @@ export function createRosMapService({
             child?.kill('SIGTERM');
             child = null;
             latest = null;
+            lastReceivedAt = null;
             clearImages();
         },
     };

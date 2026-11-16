@@ -21,6 +21,8 @@ import { createMissionService } from './services/missionService.js';
 import { createCameraService } from './services/cameraService.js';
 import { createRosbridgeGateway } from './ros/rosbridgeGateway.js';
 import { createRosMapService } from './ros/rosMapService.js';
+import { createFilesystemMapCatalog } from './services/filesystemMapCatalog.js';
+import { createSelectedMapService } from './services/selectedMapService.js';
 
 function createInitialRobotState() {
     return {
@@ -155,6 +157,21 @@ export function createRobotRuntime({
         setupPath: config.ROS_MAP_SETUP,
         logger,
     });
+    const mapCatalog = createFilesystemMapCatalog({
+        catalogRoot: config.MAP_CATALOG_ROOT ?? '/home/vistar/ket_qua_g3/ban_do',
+    });
+    const selectedMapService = createSelectedMapService({
+        catalog: mapCatalog,
+        prepare: () => cmdInService.prepareMapSelection(),
+        publish: name => gateway.publishSelectedMap(name),
+        getObservation: () => ({
+            connected: gateway.isConnected(),
+            connectionEpoch: gateway.getConnectionEpoch(),
+            mapSequence: rosMapService.getObservationSequence(),
+            mapContentHash: rosMapService.getContentHash(),
+            odomSequence: rosStatusService?.getPoseObservationSequence() ?? 0,
+        }),
+    });
 
     const jobService = createJobService({
         pool,
@@ -261,6 +278,7 @@ export function createRobotRuntime({
         robotStateService,
         mapGridService,
         rosMapService,
+        selectedMapService,
         jobService,
         mappingService,
         mapActivationService: mapActivationServiceInstance,
