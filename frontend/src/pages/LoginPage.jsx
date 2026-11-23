@@ -12,7 +12,7 @@ import {
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext.js';
 
-const allowedDestinations = new Set(['/status', '/mapping', '/navigation', '/teleop']);
+const allowedDestinations = new Set(['/mapping', '/navigation', '/gesture']);
 
 export default function LoginPage() {
     const [username, setUsername] = useState('');
@@ -42,8 +42,9 @@ export default function LoginPage() {
         try {
             await signIn({ username: username.trim(), password });
             // Nếu trước đó người dùng định vào trang nào thì sau khi login đẩy về đúng trang đó
-            const target = location.state?.from;
-            navigate(allowedDestinations.has(target) ? target : '/status', { replace: true });
+            const requested = location.state?.from;
+            const target = requested === '/teleop' || requested === '/status' ? '/navigation' : requested;
+            navigate(allowedDestinations.has(target) ? target : '/navigation', { replace: true });
         } catch (cause) {
             setError(cause.message);
         } finally {
@@ -85,9 +86,7 @@ export default function LoginPage() {
                                 </Typography>
                             </Box>
 
-                            <Alert severity="info">
-                                Tài khoản demo: <strong>admin</strong> / Mật khẩu: <strong>demo-only</strong>
-                            </Alert>
+
 
                             {error && <Alert severity="error">{error}</Alert>}
 

@@ -1,0 +1,28 @@
+{
+  "name": "@robot-hmi/backend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/rosStatus.live.test.mjs",
+    "test:ros-live": "node --test test/rosStatus.live.test.mjs"
+  },
+  "dependencies": {
+    "@robot-hmi/contracts": "file:../packages/contracts",
+    "@robot-hmi/control-domain": "file:../packages/control-domain",
+    "argon2": "^0.45.1",
+    "connect-pg-simple": "^10.0.0",
+    "cookie-signature": "1.2.2",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.7.0",
+    "express-session": "^1.19.0",
+    "helmet": "^8.3.0",
+    "passport": "^0.7.0",
+    "passport-local": "^1.0.0",
+    "pg": "^8.23.1",
+    "pino": "^10.3.1",
+    "ws": "^8.22.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  }
+}

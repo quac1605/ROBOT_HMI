@@ -1,0 +1,74 @@
+[
+  {
+    "path": "frontend/src/pages/GestureDetectionPage.jsx",
+    "bytes": 3500,
+    "sha256": "18ad5ccfa093a4381564db98609e96a328b817a709af4933fc75220071877a70",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/pages/GestureDetectionPage.jsx"
+  },
+  {
+    "path": "frontend/src/components/MappingOperationCoordinator.jsx",
+    "bytes": 2600,
+    "sha256": "486064f7d64a5509df7c0356eea0f41fa1c38f06dbca20108c06dd3e41ccf2c6",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/components/MappingOperationCoordinator.jsx"
+  },
+  {
+    "path": "frontend/src/components/control/MappingControlPanel.jsx",
+    "bytes": 11892,
+    "sha256": "899da6662e5f4eaf91959a9621050d817f00cf6621f21c01e8a20c0b9c439288",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/components/control/MappingControlPanel.jsx"
+  },
+  {
+    "path": "frontend/src/components/navigation/NavigationLegend.jsx",
+    "bytes": 981,
+    "sha256": "2e5e5b57d5c5f16a8a6b6ea9512338fea948a69b13361af23442dcf12e95d35d",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/components/navigation/NavigationLegend.jsx"
+  },
+  {
+    "path": "frontend/src/utils/sketchToWaypoints.js",
+    "bytes": 1795,
+    "sha256": "8997568486558995d9d8129c79881305cc0508e9b659dd283b3569eb1736f578",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/utils/sketchToWaypoints.js"
+  },
+  {
+    "path": "frontend/src/utils/stopObservation.js",
+    "bytes": 59,
+    "sha256": "3db10f5c78f2652c2c0d480b13cb6950ff876c1ffb8fb6ad8dc30f6d32e1e10b",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/utils/stopObservation.js"
+  },
+  {
+    "path": "backend/src/ros/rosGridToSnapshot.js",
+    "bytes": 1842,
+    "sha256": "831ab8d2514eb6e8831879a7f87d11ddf64395d0077398e829e2b0b5181035aa",
+    "baseline": "test-results/optimization-2026-11-11/baseline/backend/src/ros/rosGridToSnapshot.js"
+  },
+  {
+    "path": "frontend/src/assets/react.svg",
+    "bytes": 4126,
+    "sha256": "35ef61ed53b323ae94a16a8ec659b3d0af3880698791133f23b084085ab1c2e5",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/assets/react.svg"
+  },
+  {
+    "path": "frontend/src/assets/vite.svg",
+    "bytes": 8709,
+    "sha256": "5be21acd42eb7b896e517f4e0f0f11eb5c5d9e54fbbcebe9453f033008fcca6f",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/assets/vite.svg"
+  },
+  {
+    "path": "frontend/src/assets/hero.png",
+    "bytes": 13057,
+    "sha256": "881ffbcaafc212e49addad08846a5b82761355fa20624253af3477ba33262c5c",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/assets/hero.png"
+  },
+  {
+    "path": "frontend/src/App.css",
+    "bytes": 2891,
+    "sha256": "6e25a776d3e8102da5bacb3cb99f4a5fc662a2e01e6143140671a556d28c3d5c",
+    "baseline": "test-results/optimization-2026-11-11/baseline/frontend/src/App.css"
+  },
+  {
+    "path": "package-lock.json",
+    "bytes": 88,
+    "sha256": "5412e7075a35f542147fed6b68c8f586180a3274a2685bba373c38c8a22a819d",
+    "baseline": "test-results/optimization-2026-11-11/baseline/package-lock.json"
+  }
+]

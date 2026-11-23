@@ -1,0 +1,58 @@
+# backend/config/ros_status.yaml
+#
+# HỢP ĐỒNG TRẠNG THÁI ROBOT: ROS 2 -> BACKEND HMI -> FRONTEND (ô "Trạng thái robot" ở /navigation).
+# HMI SUBSCRIBE /odom, /gesture và TF (/tf, /tf_static) trên cùng kết nối rosbridge.
+# HMI PUBLISH /cmd_in (robot_hmi_msgs/msg/CmdIn, xem readme_ros.md).
+# Vận tốc hiển thị lấy từ /odom.twist.twist; joystick điều khiển được gửi trong /cmd_in.
+# Các bên phía robot publish đúng topic/kiểu message này; kiểm tra bằng:
+#   ros2 topic echo /odom --once      ros2 topic hz /odom
+#   ros2 topic echo /cmd_vel --once    ros2 topic hz /cmd_vel
+#
+# Backend bắt buộc có biến môi trường ROSBRIDGE_URL (ví dụ ws://<robot-ip>:9090).
+# Phía robot chạy: ros2 launch rosbridge_server rosbridge_websocket_launch.xml
+# /tf phải chứa transform từ frame bản đồ sang frame của /odom (thường map -> odom).
+# Thiếu TF thì vẫn hiển thị vị trí /odom dạng số, nhưng không vẽ robot lên /map.
+
+version: 1
+
+bridge:
+  protocol: rosbridge_v2
+  reconnect_ms: 2000          # mất kết nối rosbridge thì thử lại sau chừng này ms
+
+publish_rate_hz: 10           # tần số backend đẩy 'robot.state' lên frontend (kiêm heartbeat)
+
+status:
+  # Status 1: vị trí và góc quay
+  pose:
+    topic: /odom
+    type: nav_msgs/msg/Odometry
+    default_frame_id: odom    # dùng khi header.frame_id rỗng
+    throttle_ms: 50           # rosbridge gửi tối đa 20 msg/s về backend
+    timeout_ms: 1500          # quá hạn không có /odom -> rosConnected=false (HMI báo mất tín hiệu)
+    fields:
+      x: pose.pose.position.x             # m
+      y: pose.pose.position.y             # m
+      yaw: pose.pose.orientation          # quaternion -> rad trong (-pi, pi], frontend tự đổi sang độ
+
+  # Vận tốc đo được lấy từ twist.twist của cùng message /odom ở trên.
+  # Mất /odom -> velocity=null; không coi mất tín hiệu là robot đứng yên.
+
+  # Status 3: cử chỉ đã lọc từ gesture_node (team gesture, xem INTERFACE.md). Chỉ nhận diện qua cam trước.
+  # Node publish mỗi frame xử lý (~10 FPS), kể cả khi không có cử chỉ (mã 5), nên im lặng = node/camera dừng.
+  # Kiểm tra: ros2 topic echo /gesture    ros2 topic hz /gesture
+  gesture:
+    topic: /gesture
+    type: std_msgs/msg/Int32
+    throttle_ms: 0
+    timeout_ms: 1000          # = lost_sec của gesture_node (~10 frame); quá hạn -> UI hiện "Mất tín hiệu"
+    fields:
+      code: data                          # 0 MoveForward, 1 Halt, 2 MoveInReverse, 3 Left, 4 Right, 5 None
+
+# Dữ liệu backend đẩy lên frontend (WebSocket, frame type 'robot.state', payload JSON theo RobotStateSchema):
+#   pose:                  { frameId: string, x: m, y: m, yaw: rad } | null
+#   mapPose:               { frameId: string, x: m, y: m, yaw: rad } | null
+#                          (tọa độ trong frame /map sau khi ghép TF; null nếu thiếu TF)
+#   poseSourceUpdateAgeMs: ms kể từ msg /odom cuối | null
+#   velocity:              { linearX: m/s, angularZ: rad/s } | null
+#   rosConnected:          true khi rosbridge đang mở VÀ /odom còn trong timeout_ms
+#   gesture:               { status: detected|none|unknown|lost, code: int|null, name: string|null }

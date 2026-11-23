@@ -36,6 +36,8 @@ build/
 .env.*.local
 **/.env.local
 **/.env.*.local
+.env.*
+!backend/.env.example
 
 # ==========================================
 # Logs
@@ -71,3 +73,16 @@ lerna-debug.log*
 ehthumbs.db
 Thumbs.db
 desktop.ini
+tools/ros-camera/.bin/
+tools/ros-camera/.local/
+tools/ros-camera/__pycache__/
+
+# ROS 2 workspace (colcon)
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python runtime caches
+__pycache__/
+*.pyc
+!frontend/.env.example

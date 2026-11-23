@@ -1,389 +1,493 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
   Button,
   Card,
   CardContent,
-  Checkbox,
-  Chip,
   CircularProgress,
-  FormControlLabel,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
 import PageFrame from '../components/layout/PageFrame.jsx';
 import Map2D from '../components/map/Map2D.jsx';
+import NavigationCameraPanel from '../components/navigation/NavigationCameraPanel.jsx';
 import { useRobotClient } from '../hooks/useRobotClient.js';
-import { useMapGrid } from '../hooks/useMapGrid.js';
-import { useOccupancyRaster } from '../hooks/useOccupancyRaster.js';
+import { useMappingRosMap } from '../hooks/useMappingRosMap.js';
 import { useRobotFreshness } from '../hooks/useRobotFreshness.js';
 import { useRobotStore } from '../stores/robotStore.js';
 import { useMappingWorkflowStore, trackAcceptedJob } from '../state/mappingWorkflowStore.js';
-import { resolveVisiblePose } from '../utils/mapCoordinates.js';
-import { sameMapContext } from '../utils/mapRenderModel.js';
-import { resolvePoseQuality } from '../utils/poseQuality.js';
+import { resolveRosMapPose } from '../utils/rosMapPose.js';
+
+function isDefiniteStartRejection(error) {
+  if (error?.name === 'ZodError') return true; // Client rejected the payload before POST.
+  if (['ROS_UNAVAILABLE', 'MODE_NOT_ALLOWED'].includes(error?.code)) return true;
+  return [400, 401, 403, 404, 413, 422, 429].includes(error?.status);
+}
+
+function mappingRequestId(prefix) {
+  const unique = globalThis.crypto?.randomUUID?.() ??
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${unique}`;
+}
+
+function startErrorMessage(error, uncertain = false) {
+  if (error?.code === 'ROS_UNAVAILABLE') {
+    return 'Chưa gửi được lệnh SLAM vì rosbridge chưa kết nối. Kiểm tra ROSBRIDGE_URL và dịch vụ rosbridge.';
+  }
+  if (uncertain) {
+    return `Chưa xác định server đã bắt đầu mapping hay chưa${error?.code ? ` (${error.code})` : ''}. Hãy lấy lại kết quả bằng cùng yêu cầu.`;
+  }
+  return error?.message || 'Lỗi khi bắt đầu tạo bản đồ';
+}
 
 export default function MappingPage() {
   const client = useRobotClient();
   const snapshot = useRobotStore((state) => state.snapshot);
+
   const { stale: transportStale } = useRobotFreshness(2000);
 
   // Workflow state từ coordinator nằm ngoài route
   const session = useMappingWorkflowStore((state) => state.session);
-  const viewerContext = useMappingWorkflowStore((state) => state.viewerContext);
   const isProcessing = useMappingWorkflowStore((state) => state.processing);
   const isCoordinatorReady = useMappingWorkflowStore((state) => state.ready);
   const lastError = useMappingWorkflowStore((state) => state.lastError);
-  const trackedOperation = useMappingWorkflowStore((state) => state.trackedOperation);
+
+  const startAttempt = useMappingWorkflowStore((state) => state.startAttempt);
+  const startUnknown = startAttempt?.phase === 'unknown';
+
+  const stopAttempt = useMappingWorkflowStore((state) => state.stopAttempt);
+  const stopUnknown = stopAttempt?.phase === 'unknown';
+  const stopResult = useMappingWorkflowStore((state) => state.stopResult);
 
   const [mapNameInput, setMapNameInput] = useState('');
   const [localActionError, setLocalActionError] = useState(null);
-  const [layers, setLayers] = useState({ grid: true, robot: true, path: true });
+  const [layers] = useState({ grid: true, robot: true, path: true });
   const isSubmittingRef = useRef(false);
 
-  // Hook lấy dữ liệu OccupancyGrid theo viewerContext (live mapping hoặc vừa lưu)
-  const { normalizedGrid, status: gridStatus, error: gridError } = useMapGrid(viewerContext, {
-    expectedFrameId: 'map',
+  const [startPending, setStartPending] = useState(false);
+  const [startEvidenceState, setStartEvidenceState] = useState(null);
+  const startEvidence = startEvidenceState && session &&
+    startEvidenceState.sessionId === session.mappingSessionId
+    ? startEvidenceState.evidence : null;
+  const [stopPending, setStopPending] = useState(false);
+  useEffect(() => () => {
+    const start = useMappingWorkflowStore.getState().startAttempt;
+    if (start?.phase === 'pending') {
+      useMappingWorkflowStore.getState().transitionStartAttempt(
+        start.requestId, 'pending', 'unknown'
+      );
+    }
+    const stop = useMappingWorkflowStore.getState().stopAttempt;
+    if (stop?.phase === 'pending') {
+      useMappingWorkflowStore.getState().transitionStopAttempt(
+        stop.requestId, 'pending', 'unknown'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (stopResult) setMapNameInput('');
+  }, [stopResult]);
+
+  // The Start job confirms command dispatch only. Read the backend's
+  // command-relative /odom and /map observations separately.
+  useEffect(() => {
+    if (!session?.mappingSessionId) {
+      setStartEvidenceState(null);
+      return undefined;
+    }
+    let active = true;
+    let timer = null;
+    const sessionId = session.mappingSessionId;
+    async function poll() {
+      try {
+        const response = await client.getActiveMappingSession();
+        if (active) {
+          const workflow = useMappingWorkflowStore.getState();
+          const stopping = workflow.stopAttempt;
+          // A Stop reply can be lost after the backend has closed the row.
+          // The next active-session read resolves that uncertainty without
+          // another command or a page reload.
+          if (stopping?.mappingSessionId === sessionId &&
+              ['pending', 'unknown'].includes(stopping.phase) &&
+              response.session?.mappingSessionId !== sessionId &&
+              workflow.finishStop({
+                requestId: stopping.requestId,
+                mappingSessionId: sessionId,
+                stopDelivery: 'unknown',
+              })) {
+            setMapNameInput('');
+            setLocalActionError(null);
+            if (response.session) workflow.replaceRecoveredSession(response.session);
+          }
+          setStartEvidenceState(response.session?.mappingSessionId === sessionId
+            ? { sessionId, evidence: response.startEvidence ?? {
+              status: 'unknown', odomSeen: false, mapSeen: false,
+            } }
+            : null);
+        }
+      } catch {
+        // Keep the last evidence until transport recovery.
+      } finally {
+        if (active) timer = setTimeout(poll, 1000);
+      }
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [client, session?.mappingSessionId]);
+
+  const { model: rosMapModel, metadata: rosMapMetadata, warning: rosMapWarning,
+    admitted: rosMapBelongsToSession, current: rosMapCurrent } = useMappingRosMap({
+    enabled: Boolean(session),
+    sessionId: session?.mappingSessionId, startEvidence, remote: true,
   });
-  const { raster, rasterError } = useOccupancyRaster(normalizedGrid);
+  const displayedModel = session ? rosMapModel : null;
+  const rosPose = resolveRosMapPose(snapshot, rosMapModel?.geometry, { transportStale });
+  const displayedPose = rosMapCurrent ? rosPose.pose : null;
+  const poseQuality = snapshot?.localization?.status === 'lost' ? 'lost' : 'odom';
 
-  // Context Guard: Chỉ tạo renderModel khi raster thực sự khớp với viewerContext
-  const renderModel = useMemo(() => {
-    if (raster && sameMapContext(raster.context, viewerContext)) {
-      return raster;
+  const remoteRosPending =     (transportStale || snapshot?.rosConnected !== true);
+
+  async function submitStartMapping(retry = false) {
+    const workflow = useMappingWorkflowStore.getState();
+    if (isSubmittingRef.current || !workflow.ready || workflow.finishAttempt ||
+        (!retry && workflow.processing)) return;
+    let attempt;
+    if (retry) {
+      if (workflow.startAttempt?.phase !== 'unknown') return;
+      const flightId = mappingRequestId('flight');
+      attempt = { ...workflow.startAttempt, flightId };
+      if (!workflow.transitionStartAttempt(
+        attempt.requestId, 'unknown', 'pending', { flightId, claimedFlightId: null }
+      )) return;
+    } else {
+      const name = mapNameInput.trim();
+      if (!name || workflow.session || workflow.startAttempt) return;
+      attempt = {
+        name,
+        requestId: mappingRequestId('req-start'),
+        flightId: mappingRequestId('flight'),
+      };
+      if (!workflow.beginStartAttempt(attempt)) return;
     }
-    return null;
-  }, [raster, viewerContext]);
-
-  // Context-safe Robot Pose: Ẩn pose nếu pose từ context khác
-  const visiblePose = useMemo(() => {
-    if (!viewerContext || !snapshot || !renderModel?.geometry) return null;
-    return resolveVisiblePose(snapshot, {
-      kind: viewerContext.kind,
-      mappingSessionId: viewerContext.kind === 'mapping' ? viewerContext.mappingSessionId : undefined,
-      mapId: viewerContext.kind === 'saved' ? viewerContext.mapId : undefined,
-      mapRevision: viewerContext.kind === 'saved' ? viewerContext.mapRevision : undefined,
-      frameId: renderModel.geometry.frameId,
-    });
-  }, [snapshot, viewerContext, renderModel]);
-  const poseQuality = resolvePoseQuality(snapshot, { transportStale });
-
-  function toggleLayer(layer) {
-    setLayers((current) => ({ ...current, [layer]: !current[layer] }));
-  }
-
-  async function handleStartMapping(e) {
-    e.preventDefault();
-    if (isSubmittingRef.current || isProcessing || !isCoordinatorReady) return;
-
-    const trimmedName = mapNameInput.trim();
-    if (!trimmedName) {
-      setLocalActionError('Vui lòng nhập tên bản đồ hợp lệ.');
-      return;
-    }
-
     isSubmittingRef.current = true;
+    setStartPending(true);
     setLocalActionError(null);
-
+    let responseAccepted = false;
     try {
-      const requestId = `req-start-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const resp = await client.startMapping({ name: trimmedName, requestId });
+      const resp = await client.startMapping({
+        name: attempt.name,
+        requestId: attempt.requestId,
+      });
+      responseAccepted = true;
+      // A delayed original reply and an explicit replay may both resolve.
+      // Only one may install tracking for this request ID.
+      if (!useMappingWorkflowStore.getState().claimAcceptedStart(
+        attempt.requestId, attempt.flightId
+      )) return;
       await trackAcceptedJob(
         resp,
         'start_mapping',
-        requestId,
+        attempt.requestId,
         client,
         useMappingWorkflowStore,
-        { name: trimmedName }
+        {
+          name: attempt.name,
+          isCurrent: () => {
+            const current = useMappingWorkflowStore.getState();
+            return current.startAttempt?.requestId === attempt.requestId ||
+              current.trackedOperation?.requestId === attempt.requestId;
+          },
+        }
       );
+      const current = useMappingWorkflowStore.getState();
+      if (current.startAttempt?.requestId === attempt.requestId &&
+          current.startAttempt.claimedFlightId === attempt.flightId) {
+        if (current.lastError && current.trackedOperation?.status !== 'completed' &&
+            current.trackedOperation?.status !== 'failed') {
+          current.transitionStartAttempt(attempt.requestId, 'tracking', 'unknown');
+        } else {
+          current.clearStartAttempt(attempt.requestId);
+        }
+      }
     } catch (err) {
-      setLocalActionError(err.message || 'Lỗi khi bắt đầu tạo bản đồ');
+      const current = useMappingWorkflowStore.getState().startAttempt;
+      const ownsFlight = current?.requestId === attempt.requestId &&
+        (current.phase === 'tracking'
+          ? current.claimedFlightId === attempt.flightId
+          : current.flightId === attempt.flightId);
+      if (ownsFlight) {
+        if (responseAccepted || !isDefiniteStartRejection(err)) {
+          useMappingWorkflowStore.getState().transitionStartAttempt(
+            attempt.requestId, current.phase, 'unknown'
+          );
+        } else {
+          useMappingWorkflowStore.getState().clearStartAttempt(attempt.requestId);
+        }
+        setLocalActionError(startErrorMessage(
+          err, responseAccepted || !isDefiniteStartRejection(err)
+        ));
+      }
     } finally {
       isSubmittingRef.current = false;
+      setStartPending(false);
     }
   }
 
-  async function handleFinishMapping() {
-    if (isSubmittingRef.current || isProcessing || !session) return;
+  function handleStartMapping(event) {
+    event.preventDefault();
+    void submitStartMapping();
+  }
 
+  function retryUncertainStart() {
+    void submitStartMapping(true);
+  }
+
+  async function submitStopMapping(retry = false) {
+    const workflow = useMappingWorkflowStore.getState();
+    if (isSubmittingRef.current || !workflow.ready || workflow.finishAttempt) return;
+    let attempt;
+    if (retry) {
+      if (workflow.stopAttempt?.phase !== 'unknown') return;
+      attempt = workflow.stopAttempt;
+      if (!workflow.transitionStopAttempt(attempt.requestId, 'unknown', 'pending')) return;
+    } else {
+      const current = workflow.session;
+      if (!current || workflow.stopAttempt ||
+          !['starting', 'mapping', 'save_failed'].includes(current.status)) return;
+      attempt = {
+        mappingSessionId: current.mappingSessionId,
+        requestId: mappingRequestId('req-stop'),
+      };
+      if (!workflow.beginStopAttempt(attempt)) return;
+    }
     isSubmittingRef.current = true;
+    setStopPending(true);
     setLocalActionError(null);
-
     try {
-      const requestId = `req-finish-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const resp = await client.finishMapping({
-        mappingSessionId: session.mappingSessionId,
-        name: session.name,
-        requestId,
+      const response = await client.stopMapping({
+        mappingSessionId: attempt.mappingSessionId,
+        requestId: attempt.requestId,
       });
-      await trackAcceptedJob(resp, 'finish_mapping', requestId, client, useMappingWorkflowStore);
-    } catch (err) {
-      setLocalActionError(err.message || 'Lỗi khi yêu cầu kết thúc phiên mapping');
+      if (response.mappingSessionId !== attempt.mappingSessionId) {
+        throw new Error('Phản hồi Dừng không khớp phiên mapping.');
+      }
+      if (useMappingWorkflowStore.getState().finishStop({
+        ...attempt, stopDelivery: response.stopDelivery,
+      })) setMapNameInput('');
+    } catch (error) {
+      const current = useMappingWorkflowStore.getState().stopAttempt;
+      if (current?.requestId !== attempt.requestId) return;
+      // The response may be lost after the backend closed this session.
+      // A fresh active-session snapshot is authoritative for UI recovery.
+      try {
+        const recovered = await client.getActiveMappingSession();
+        if (recovered.session?.mappingSessionId !== attempt.mappingSessionId) {
+          useMappingWorkflowStore.getState().finishStop({
+            ...attempt, stopDelivery: 'unknown',
+          });
+          setMapNameInput('');
+          setLocalActionError(null);
+          return;
+        }
+      } catch { /* Keep the exact request ID for an explicit replay. */ }
+      useMappingWorkflowStore.getState().transitionStopAttempt(
+        attempt.requestId, 'pending', 'unknown'
+      );
+      setLocalActionError(error?.message || 'Chưa xác định kết quả Dừng.');
     } finally {
       isSubmittingRef.current = false;
+      setStopPending(false);
     }
   }
 
-  async function handleRetryFinishMapping() {
-    if (isSubmittingRef.current || isProcessing || !session) return;
-
-    isSubmittingRef.current = true;
-    setLocalActionError(null);
-
-    try {
-      // Retry tạo requestId mới độc lập theo đúng quy tắc idempotency
-      const retryRequestId = `req-retry-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const resp = await client.finishMapping({
-        mappingSessionId: session.mappingSessionId,
-        name: session.name,
-        requestId: retryRequestId,
-      });
-      await trackAcceptedJob(resp, 'finish_mapping', retryRequestId, client, useMappingWorkflowStore);
-    } catch (err) {
-      setLocalActionError(err.message || 'Lỗi khi thử lại lưu bản đồ');
-    } finally {
-      isSubmittingRef.current = false;
-    }
+  function handleStopMapping() {
+    void submitStopMapping();
   }
 
-  const isMappingActive = Boolean(session && session.status === 'mapping');
+  function retryUncertainStop() {
+    void submitStopMapping(true);
+  }
+
   const isStarting = Boolean(session && session.status === 'starting');
   const isFinishing = Boolean(session && session.status === 'finishing');
-  const isSaveFailed = Boolean(session && session.status === 'save_failed');
-  const isSavedView = Boolean(!session && viewerContext?.kind === 'saved');
+  // The primary Dừng closes the UI session without requiring /odom feedback.
+  const showStop = startPending || Boolean(session);
+  const actionBusy = startPending || startAttempt?.phase === 'pending' ||
+    startAttempt?.phase === 'tracking' || isStarting || isFinishing ||
+    stopPending || isProcessing;
+  const canStop = Boolean(session && ['starting', 'mapping', 'save_failed'].includes(session.status)) &&
+    !startPending && !stopPending && !stopAttempt &&
+    isCoordinatorReady;
 
   return (
     <PageFrame
       title="Xây dựng Bản đồ SLAM (Mapping)"
-      subtitle="Khởi tạo phiên quét SLAM 2D Occupancy Grid thời gian thực và lưu vào danh mục"
+      subtitle="Xem bản đồ ROS trực tiếp và quản lý phiên mapping"
     >
       <Stack spacing={3}>
-        {/* Banner cảnh báo giới hạn Chặng 6 */}
-        <Alert severity="info" variant="outlined">
-          <strong>Lưu ý:</strong> Mock lưu trong bộ nhớ; tải lại toàn bộ trang sẽ mất phiên. Chuyển đổi giữa các trang trong ứng dụng vẫn bảo toàn phiên làm việc.
-        </Alert>
-
+        {          <Alert severity="info">Bắt đầu gửi tên qua /map_name rồi yêu cầu SLAM qua /cmd_in; không cần chờ /odom. Phần mềm robot hiện chưa đọc /map_name nên tên thư mục lưu trên robot vẫn theo thời gian. Bản đồ hiển thị lấy trực tiếp từ /map. Bản đồ đã lưu được đọc từ thư mục bản đồ trên robot ở trang Điều hướng.</Alert>}
         {localActionError && <Alert severity="error">{localActionError}</Alert>}
         {lastError && <Alert severity="error">Lỗi quy trình: {lastError.message || String(lastError)}</Alert>}
-        {gridError && <Alert severity="warning">Lỗi dữ liệu lưới: {gridError.message}</Alert>}
-        {rasterError && <Alert severity="error">Lỗi render ảnh: {rasterError.message}</Alert>}
+        {session && startEvidence?.status === 'pending' &&
+          <Alert severity="info">Đã gửi lệnh SLAM; đang chờ dữ liệu mới sau lệnh: /odom {startEvidence.odomSeen ? '✓' : '…'}, /map {startEvidence.mapSeen ? '✓' : '…'}.</Alert>}
+        {session && startEvidence?.status === 'observed' &&
+          <Alert severity="info">Đã nhận /odom và /map mới sau lệnh. Đây chỉ là dấu hiệu SLAM đang chạy; nếu vừa Dừng rồi Bắt đầu, dữ liệu có thể vẫn thuộc phiên robot trước vì chưa có ACK/ID phiên.</Alert>}
+        {session && startEvidence?.status === 'unconfirmed' &&
+          <Alert severity="warning">Sau 30 giây vẫn chưa nhận đủ /odom và /map mới. Robot có thể đã nhận lệnh; kiểm tra listener SLAM, driver và ROS_MAP_ENABLED trước khi thao tác tiếp.</Alert>}
+        {session && startEvidence?.status === 'interrupted' &&
+          <Alert severity="warning">Kết nối rosbridge đã đổi sau lệnh Start; HMI gửi STOP khi nối lại. Kiểm tra trạng thái SLAM trên robot trước khi bắt đầu lượt khác.</Alert>}
+        {session && startEvidence?.status === 'unknown' &&
+          <Alert severity="warning">Không còn mốc theo dõi lệnh Start của phiên này. Kiểm tra trạng thái SLAM trên robot; không tự gửi lại SLAM.</Alert>}
+        {!session && remoteRosPending &&
+          <Alert severity="info">Chưa có /odom mới. Bạn vẫn có thể bấm Bắt đầu; backend cần kết nối rosbridge để gửi lệnh cho robot.</Alert>}
+        {session && remoteRosPending &&
+          <Alert severity="warning">Chưa nhận được /odom mới sau yêu cầu SLAM. Bạn vẫn có thể bấm Dừng; HMI sẽ đóng phiên mà không cần chờ xác nhận đứng yên.</Alert>}
+        {stopResult?.stopDelivery === 'sent' && !session &&
+          <Alert severity="warning">Đã gửi STOP tới rosbridge và đóng phiên trên HMI. Chưa có xác nhận robot đã dừng hoặc lưu xong bản đồ; hãy kiểm tra robot trước khi dùng bản đồ.</Alert>}
+        {stopResult?.stopDelivery === 'unavailable' && !session &&
+          <Alert severity="error">Rosbridge không sẵn sàng khi Dừng. Phiên trên HMI đã đóng nhưng chưa gửi được STOP; kiểm tra robot và khởi động lại kết nối trước phiên mới.</Alert>}
+        {stopResult?.stopDelivery === 'unknown' && !session &&
+          <Alert severity="warning">Phiên mapping không còn hoạt động trên HMI. Chưa xác định STOP có tới robot hay không; kiểm tra robot trước phiên mới.</Alert>}
 
-        {/* Thanh trạng thái phiên */}
-        <Card variant="outlined">
-          <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  Trạng thái:
-                </Typography>
-                {isStarting && <Chip label="Đang khởi động..." color="warning" size="small" />}
-                {isMappingActive && <Chip label="Đang quét SLAM (Live)" color="success" size="small" />}
-                {isFinishing && <Chip label="Đang lưu bản đồ..." color="info" size="small" />}
-                {isSaveFailed && <Chip label="Lưu thất bại" color="error" size="small" />}
-                {isSavedView && <Chip label="Bản đồ đã lưu" color="primary" size="small" />}
-                {!session && !isSavedView && <Chip label="Chưa có phiên" color="default" size="small" />}
 
-                <Chip label="Mô phỏng" variant="outlined" size="small" />
-                {trackedOperation && (
-                  <Chip
-                    data-testid="mapping-job-status"
-                    label={`Job ${trackedOperation.type}: ${trackedOperation.status}`}
-                    variant="outlined"
-                    size="small"
-                    color={trackedOperation.status === 'failed' ? 'error' : 'info'}
-                  />
-                )}
-                {gridStatus?.sourceState && (
-                  <Chip
-                    label={`Nguồn: ${gridStatus.sourceState}${gridStatus.lastSourceUpdateAgeMs != null ? ` (${Math.round(gridStatus.lastSourceUpdateAgeMs / 1000)}s)` : ''}`}
-                    size="small"
-                    variant="outlined"
-                    color={gridStatus.sourceState === 'stale' ? 'warning' : gridStatus.sourceState === 'offline' ? 'error' : 'default'}
-                  />
-                )}
-              </Stack>
 
-              {session && (
-                <Typography variant="body2" color="text.secondary">
-                  Phiên: <strong>{session.name}</strong> ({session.mappingSessionId})
-                </Typography>
+        {/* Bản đồ bên trái; camera và quy trình start/finish bên phải. */}
+        <Box sx={{
+          display: 'grid',
+          // Camera luôn ở cùng vị trí; phiên/job chỉ thay đổi form bên dưới.
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 340px', lg: 'minmax(0, 1fr) 420px', xl: 'minmax(0, 1fr) 480px' },
+          alignItems: 'start', gap: 2,
+        }}>
+          <Card variant="outlined" sx={{
+            overflow: 'hidden', minWidth: 0,
+            display: 'flex', flexDirection: 'column',
+            minHeight: { xs: 450, md: 'calc(100vh - 270px)' },
+          }}>
+            <CardContent sx={{
+              p: 1, '&:last-child': { pb: 1 },
+              flex: 1, display: 'flex', flexDirection: 'column',
+            }}>
+              {displayedModel ? (
+                <Map2D
+                  model={displayedModel}
+                  pose={displayedPose}
+                  poseQuality={poseQuality}
+                  showGrid={layers.grid}
+                  showRobot={layers.robot}
+                  showPath={layers.path}
+                  tool="pan"
+                  viewportMaxHeight="calc(100vh - 300px)"
+                />
+              ) : (
+                <Box sx={{
+                  flex: 1,
+                  minHeight: { xs: 380, md: 'calc(100vh - 300px)' },
+                  display: 'grid', placeItems: 'center', p: 2, gap: 2,
+                  bgcolor: '#eceff1', borderRadius: 1,
+                }}>
+                  {(isStarting || isFinishing || stopPending) && <CircularProgress size={36} />}
+                  <Typography variant="body2" color="text.secondary">
+                    {stopPending
+                        ? 'Đang đóng phiên mapping…'
+                      : isStarting
+                        ? 'Đang khởi động SLAM…'
+                      : isFinishing
+                        ? 'Đang lưu bản đồ…'
+                        : session && !rosMapBelongsToSession
+                          ? 'Đang chờ bản đồ /map mới của phiên SLAM này…'
+                        : session
+                          ? rosMapMetadata?.status === 'offline'
+                            ? 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'
+                            : 'Đang chờ dữ liệu ROS /map…'
+                        : session
+                          ? 'Đang chờ OccupancyGrid của phiên mapping…'
+                          : 'Bắt đầu phiên mapping để xây dựng bản đồ.'}
+                  </Typography>
+                </Box>
               )}
-            </Stack>
-          </CardContent>
-        </Card>
-
-        {/* Cửa sổ Bản đồ 2D */}
-        <Card variant="outlined" sx={{ overflow: 'hidden' }}>
-          <CardContent sx={{ p: 1, '&:last-child': { pb: 1 } }}>
-            {renderModel ? (
-              <Map2D
-                model={renderModel}
-                pose={visiblePose}
-                poseQuality={poseQuality}
-                showGrid={layers.grid}
-                showRobot={layers.robot}
-                showPath={layers.path}
-              />
-            ) : (
-              <Box
-                sx={{
-                  height: 440,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 1.5,
-                  bgcolor: '#eceff1',
-                  borderRadius: 2,
-                }}
-              >
-                {isStarting || isFinishing ? (
-                  <CircularProgress size={36} />
-                ) : null}
-                <Typography variant="body2" color="text.secondary">
-                  {isStarting
-                    ? 'Đang khởi động cảm biến SLAM và chuẩn bị bản đồ...'
-                    : isFinishing
-                      ? 'Đang tổng hợp dữ liệu và ghi nhận bản đồ vào kho lưu trữ...'
-                      : session
-                        ? 'Đang chờ khung dữ liệu Occupancy Grid đầu tiên...'
-                        : isSavedView
-                          ? `Đang nạp bản đồ đã lưu (${viewerContext.mapId} rev ${viewerContext.mapRevision})...`
-                          : 'Chưa có phiên hoạt động. Hãy bắt đầu phiên tạo bản đồ mới.'}
-                </Typography>
-              </Box>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined">
-          <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-            <Stack
-              direction={{ xs: 'column', md: 'row' }}
-              spacing={{ xs: 1, md: 3 }}
-              sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}
-            >
-              <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>Chú giải:</Typography>
-                {[
-                  ['Unknown', '#b0bec5'],
-                  ['Free', '#ffffff'],
-                  ['Occupied', '#000000'],
-                ].map(([label, color]) => (
-                  <Stack key={label} direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                    <Box sx={{ width: 16, height: 16, bgcolor: color, border: '1px solid #78909c' }} />
-                    <Typography variant="caption">{label}</Typography>
+              {rosMapWarning && session &&
+                <Alert severity="warning" data-testid="mapping-ros-map-warning" sx={{ mt: 1 }}>
+                  {rosMapWarning}
+                </Alert>}
+            </CardContent>
+          </Card>
+          <Stack spacing={2} sx={{ minWidth: 0 }}>
+            {/* Không key theo mappingSessionId: start/finish không được mở lại WHEP. */}
+            <NavigationCameraPanel compact showGestureStatus={false}
+              caption="Chọn camera quan sát. Hướng lái theo robot." />
+            <Card variant="outlined" sx={{ borderRadius: 2 }}>
+              <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+                <Box component="form" onSubmit={event => {
+                  if (showStop) { event.preventDefault(); return; }
+                  void handleStartMapping(event);
+                }}>
+                  <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+                    <TextField size="small" placeholder="Tên bản đồ"
+                      value={session?.name ?? mapNameInput}
+                      onChange={event => setMapNameInput(event.target.value)}
+                      disabled={showStop || actionBusy || !isCoordinatorReady ||
+                        startUnknown || stopUnknown}
+                      slotProps={{ htmlInput: {
+                        'data-testid': 'mapping-name-input', 'aria-label': 'Tên bản đồ', maxLength: 120,
+                      } }}
+                      sx={{ flex: 1, minWidth: 0, '& .MuiOutlinedInput-root': {
+                        borderRadius: 1, '& fieldset': { border: '2px solid #000' },
+                      } }} />
+                    <Button type={showStop ? 'button' : 'submit'} variant="contained"
+                      data-testid={showStop ? 'mapping-stop-button' : 'mapping-start-button'}
+                      aria-busy={showStop ? stopPending : actionBusy}
+                      onClick={showStop ? handleStopMapping : undefined}
+                      disabled={showStop ? !canStop :
+                        actionBusy || !isCoordinatorReady ||
+                        startUnknown || stopUnknown || !mapNameInput.trim()}
+                      sx={{ minWidth: 112, py: 1, border: '2px solid #000', borderRadius: 3,
+                        textTransform: 'none', fontSize: '1.15rem',
+                        bgcolor: showStop ? '#d32f2f' : '#81c784', color: showStop ? '#fff' : '#000',
+                        '&:hover': { bgcolor: showStop ? '#b71c1c' : '#66bb6a' },
+                        '&.Mui-disabled': { bgcolor: showStop ? '#d32f2f' : '#81c784',
+                          color: showStop ? '#fff' : '#263238', opacity: 0.65 },
+                      }}>
+                      {showStop ? 'Dừng' : 'Bắt đầu'}
+                    </Button>
                   </Stack>
-                ))}
-              </Stack>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-                <FormControlLabel
-                  control={<Checkbox checked={layers.grid} onChange={() => toggleLayer('grid')} size="small" />}
-                  label="Lưới"
-                />
-                <FormControlLabel
-                  control={<Checkbox checked={layers.robot} onChange={() => toggleLayer('robot')} size="small" />}
-                  label="Robot"
-                />
-                <FormControlLabel
-                  control={<Checkbox checked={layers.path} onChange={() => toggleLayer('path')} size="small" />}
-                  label="Đường đi"
-                />
-              </Stack>
-            </Stack>
-          </CardContent>
-        </Card>
-
-        {/* Thanh công cụ điều khiển phiên */}
-        <Card variant="outlined">
-          <CardContent sx={{ p: 2.5, '&:last-child': { pb: 2.5 } }}>
-            {!session && (
-              <Box component="form" onSubmit={handleStartMapping}>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center' }}>
-                  <TextField
-                    size="small"
-                    label="Tên bản đồ mới"
-                    placeholder="VD: Kho tầng 1, Khu vực A"
-                    value={mapNameInput}
-                    onChange={(e) => setMapNameInput(e.target.value)}
-                    slotProps={{ htmlInput: { 'data-testid': 'mapping-name-input' } }}
-                    sx={{ minWidth: 320 }}
-                    disabled={isProcessing || !isCoordinatorReady}
-                  />
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    color="primary"
-                    disabled={isProcessing || !isCoordinatorReady || !mapNameInput.trim()}
-                    data-testid="mapping-start-button"
-                  >
-                    {isProcessing ? 'Đang xử lý...' : 'Bắt đầu tạo bản đồ'}
-                  </Button>
-                </Stack>
-              </Box>
-            )}
-
-            {isMappingActive && (
-              <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-                <Button
-                  variant="contained"
-                  color="success"
-                  disabled={isProcessing}
-                  onClick={handleFinishMapping}
-                  data-testid="mapping-finish-button"
-                >
-                  {isProcessing ? 'Đang xử lý...' : 'Hoàn tất & Lưu bản đồ'}
-                </Button>
-                <Typography variant="body2" color="text.secondary">
-                  Di chuyển robot để mở rộng vùng quét. Nhấn lưu khi đã quét đủ diện tích.
+                </Box>
+                <Typography variant="body2" color="text.secondary" role="status" sx={{ mt: 1.5 }}>
+                  {stopPending ? 'Đang gửi STOP và đóng phiên trên HMI…' :
+                    startPending || isStarting ? 'Đang khởi động phiên mapping…' :
+                    isFinishing ? 'Đang lưu bản đồ…' :
+                    'Dừng đóng phiên trên HMI và yêu cầu robot dừng; không cần /odom xác nhận.'}
                 </Typography>
-              </Stack>
-            )}
+                {startUnknown && (
+                  <Alert severity="warning" sx={{ mt: 1.5 }} action={
+                    <Button data-testid="mapping-start-retry-button"
+                      disabled={startPending || !isCoordinatorReady}
+                      onClick={retryUncertainStart}>
+                      Lấy lại kết quả cùng yêu cầu
+                    </Button>
+                  }>
+                    Chưa xác định kết quả bắt đầu mapping. Lấy lại kết quả trước khi tạo yêu cầu mới.
+                  </Alert>
+                )}
+                {stopUnknown && (
+                  <Alert severity="warning" sx={{ mt: 1.5 }} action={
+                    <Button data-testid="mapping-stop-retry-button"
+                      disabled={stopPending || !isCoordinatorReady}
+                      onClick={retryUncertainStop}>
+                      Lấy lại kết quả Dừng
+                    </Button>
+                  }>
+                    Chưa xác định kết quả Dừng. Gửi lại cùng ID yêu cầu để tránh đóng nhầm phiên mới.
+                  </Alert>
+                )}
+              </CardContent>
+            </Card>
+          </Stack>
+        </Box>
 
-            {isSaveFailed && (
-              <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-                <Button
-                  variant="contained"
-                  color="warning"
-                  disabled={isProcessing}
-                  onClick={handleRetryFinishMapping}
-                  data-testid="mapping-retry-button"
-                >
-                  {isProcessing ? 'Đang xử lý...' : 'Thử lại lưu bản đồ'}
-                </Button>
-                <Typography variant="body2" color="error">
-                  Lưu thất bại ở lần thử trước. Dữ liệu quét vẫn được bảo toàn nguyên vẹn.
-                </Typography>
-              </Stack>
-            )}
 
-            {isFinishing && (
-              <Typography variant="body2" color="text.secondary">
-                Đang tiến hành lưu bản đồ, vui lòng không tắt trình duyệt...
-              </Typography>
-            )}
-
-            {isSavedView && (
-              <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-                <Alert severity="success" sx={{ py: 0.5, flex: 1 }}>
-                  Bản đồ <strong>{viewerContext.mapId}</strong> (rev {viewerContext.mapRevision}) đã được lưu thành công!
-                </Alert>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => {
-                    useMappingWorkflowStore.getState().setViewerContext(null);
-                    setMapNameInput('');
-                  }}
-                >
-                  Tạo bản đồ khác
-                </Button>
-              </Stack>
-            )}
-          </CardContent>
-        </Card>
       </Stack>
     </PageFrame>
   );

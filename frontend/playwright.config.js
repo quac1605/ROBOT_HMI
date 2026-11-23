@@ -1,33 +1,19 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
+
+if (!process.env.HMI_LIVE_URL || !process.env.HMI_LIVE_STORAGE_STATE) {
+  throw new Error('Kiểm thử HMI thật cần HMI_LIVE_URL và HMI_LIVE_STORAGE_STATE của phiên đăng nhập thật.');
+}
 
 export default defineConfig({
-  testDir: '../docs/test/browser',
-  fullyParallel: false,
-  forbidOnly: true,
+  testDir: './test/ros-live',
+  timeout: 30_000,
   retries: 0,
   workers: 1,
-  timeout: 30_000,
-  expect: { timeout: 8_000 },
-  reporter: [
-    ['line'],
-    ['json', { outputFile: 'artifacts/stage6/browser-results.json' }],
-  ],
+  outputDir: 'test-results',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
-    trace: 'retain-on-failure',
-    locale: 'vi-VN',
-    timezoneId: 'Asia/Bangkok',
-    viewport: { width: 1280, height: 800 },
-    deviceScaleFactor: 1,
+    baseURL: process.env.HMI_LIVE_URL,
+    storageState: process.env.HMI_LIVE_STORAGE_STATE,
+    trace: 'off',
   },
-  webServer: process.env.STAGE6_EXTERNAL_SERVER === 'true' ? undefined : {
-    command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: false,
-    env: {
-      ...process.env,
-      VITE_ENABLE_STAGE6_TEST_CONTROLS: 'true',
-    },
-  },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium', channel: 'chrome' } }],
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

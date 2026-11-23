@@ -6,6 +6,21 @@ export const observedJobs = new Map();
 
 function recoveredSessionPatch(state, session) {
   if (session) {
+    // A GET started before Stop may arrive after its response. Never revive
+    // the same mapping session once the local Stop request has closed it.
+    if (session.mappingSessionId === state.lastStoppedSessionId) return {};
+    // Một REST snapshot cũ có thể đến sau job Finish terminal. Chỉ chặn
+    // đúng phiên vừa lưu; phiên mới có ID khác vẫn được khôi phục bình thường.
+    if (state.trackedOperation?.type === 'finish_mapping' &&
+        state.trackedOperation.status === 'completed' &&
+        state.trackedOperation.mappingSessionId === session.mappingSessionId) return {};
+    // An older active-session GET may still say "starting" after the start job
+    // has completed over WebSocket. Do not put the UI back into an unfinishable
+    // starting state when the job's terminal result is newer.
+    if (state.trackedOperation?.type === 'start_mapping' &&
+        state.trackedOperation.status === 'completed' &&
+        state.trackedOperation.mappingSessionId === session.mappingSessionId &&
+        session.status === 'starting') return {};
     return {
       session,
       viewerContext: { kind: 'mapping', mappingSessionId: session.mappingSessionId },
@@ -14,6 +29,11 @@ function recoveredSessionPatch(state, session) {
   return {
     session: null,
     viewerContext: state.viewerContext?.kind === 'mapping' ? null : state.viewerContext,
+    ...(state.stopAttempt ? {
+      lastStoppedSessionId: state.stopAttempt.mappingSessionId,
+      stopResult: { mappingSessionId: state.stopAttempt.mappingSessionId, stopDelivery: 'unknown' },
+      stopAttempt: null,
+    } : {}),
   };
 }
 
@@ -64,7 +84,9 @@ export async function trackAcceptedJob(
   store = useMappingWorkflowStore,
   operationContext = {}
 ) {
+  if (operationContext.isCurrent && !operationContext.isCurrent()) return;
   const currentSession = store.getState().session;
+  const priorViewerContext = store.getState().viewerContext;
   const acceptedSession = type === 'start_mapping' && operationContext.name
     ? {
         mappingSessionId: response.mappingSessionId,
@@ -83,14 +105,17 @@ export async function trackAcceptedJob(
     type,
     requestId,
     acceptedSession,
+    mappingSessionId: operationContext.mappingSessionId,
     mappingName: operationContext.name ?? currentSession?.name ?? null,
   });
 
-  const cached = observedJobs.get(response.jobId);
   const [sessionResult, jobResult] = await Promise.allSettled([
     client.getActiveMappingSession(),
     client.getJob(response.jobId),
   ]);
+  // A page may leave while this reconciliation awaits HTTP. Its authenticated
+  // coordinator still owns the store across routes, but logout/reset must win.
+  if (operationContext.isCurrent && !operationContext.isCurrent()) return;
 
   // Service recovery is authoritative and supplies the exact requested name
   // even for callers that use the backward-compatible five-argument API.
@@ -98,21 +123,41 @@ export async function trackAcceptedJob(
     store.getState().replaceRecoveredSession(sessionResult.value.session);
   }
 
-  // Apply the cached subscription event after recovery, then the polled job.
-  // mergeObservedJob guarantees accepted/running can never overwrite terminal.
-  if (cached) handleIncomingJob(cached, store);
+  // Re-read after both GETs: a terminal event may have arrived during the
+  // requests. An earlier snapshot here would miss it if the job GET fails.
+  const latestObserved = observedJobs.get(response.jobId);
+  const terminalStart = latestObserved?.status === 'completed'
+    ? latestObserved
+    : jobResult.status === 'fulfilled' && jobResult.value.status === 'completed'
+      ? jobResult.value : null;
+  // The accepted Start may be a ledger replay for a session already finished.
+  // A completed old Start job must not recreate that closed session in the UI.
+  if (type === 'start_mapping' && sessionResult.status === 'fulfilled' &&
+      sessionResult.value.session === null && terminalStart) {
+    store.getState().discardInactiveStart(response.jobId, priorViewerContext);
+    return;
+  }
+  if (latestObserved) handleIncomingJob(latestObserved, store);
   if (jobResult.status === 'fulfilled') {
     handleIncomingJob(jobResult.value, store);
-  } else if (jobResult.reason?.code === 'JOB_NOT_FOUND') {
-    store.getState().clearMissingTrackedOperation(jobResult.reason);
   } else {
-    store.getState().markReconciliationPending(jobResult.reason);
+    const tracked = store.getState().trackedOperation;
+    // A terminal WebSocket event already provides the result. A stale 404 or
+    // transient GET error must not erase it or display a false error.
+    if (tracked?.jobId === response.jobId && JOB_RANK[tracked.status] < 2) {
+      if (jobResult.reason?.code === 'JOB_NOT_FOUND') {
+        store.getState().clearMissingTrackedOperation(jobResult.reason);
+      } else {
+        store.getState().markReconciliationPending(jobResult.reason);
+      }
+    }
   }
 
   if (
     sessionResult.status === 'rejected' &&
     jobResult.status === 'fulfilled' &&
-    JOB_RANK[jobResult.value.status] < 2
+    JOB_RANK[jobResult.value.status] < 2 &&
+    JOB_RANK[store.getState().trackedOperation?.status] < 2
   ) {
     store.getState().markReconciliationPending(sessionResult.reason);
   }
@@ -121,6 +166,14 @@ export async function trackAcceptedJob(
 export const useMappingWorkflowStore = create((set) => ({
   session: null,
   trackedOperation: null,
+  // A start POST can commit even if its HTTP reply is lost. Preserve the exact
+  // payload and request ID so the operator can replay it safely.
+  startAttempt: null,
+  // Finish request identity survives page changes until its AcceptedJob is known.
+  finishAttempt: null,
+  stopAttempt: null,
+  stopResult: null,
+  lastStoppedSessionId: null,
   viewerContext: null,
   catalogRefreshRevision: 0,
   processing: false,
@@ -139,7 +192,127 @@ export const useMappingWorkflowStore = create((set) => ({
   setProcessing: (processing) => set({ processing }),
   setLastError: (lastError) => set({ lastError }),
 
-  selectTrackedJob: ({ jobId, type, requestId, acceptedSession = null, mappingName = null }) =>
+  beginStartAttempt: (attempt) => {
+    let started = false;
+    set((state) => {
+      if (!state.ready || state.session || state.processing || state.startAttempt ||
+          state.stopAttempt) return {};
+      started = true;
+      return { startAttempt: { ...attempt, phase: 'pending' }, stopResult: null };
+    });
+    return started;
+  },
+  transitionStartAttempt: (requestId, fromPhase, toPhase, patch = {}) => {
+    let changed = false;
+    set((state) => {
+      if (state.startAttempt?.requestId !== requestId ||
+          state.startAttempt.phase !== fromPhase) return {};
+      changed = true;
+      return { startAttempt: { ...state.startAttempt, ...patch, phase: toPhase } };
+    });
+    return changed;
+  },
+  claimAcceptedStart: (requestId, flightId) => {
+    let claimed = false;
+    set((state) => {
+      if (state.startAttempt?.requestId !== requestId ||
+          !['pending', 'unknown'].includes(state.startAttempt.phase)) return {};
+      claimed = true;
+      return { startAttempt: {
+        ...state.startAttempt, phase: 'tracking', claimedFlightId: flightId,
+      } };
+    });
+    return claimed;
+  },
+  clearStartAttempt: (requestId) => set((state) =>
+    state.startAttempt?.requestId === requestId ? { startAttempt: null } : {}),
+
+  beginFinishAttempt: (attempt) => {
+    let started = false;
+    set((state) => {
+      if (!state.ready || state.finishAttempt) return {};
+      started = true;
+      return { finishAttempt: { ...attempt, phase: 'pending' } };
+    });
+    return started;
+  },
+  transitionFinishAttempt: (requestId, fromPhase, toPhase) => {
+    let changed = false;
+    set((state) => {
+      if (state.finishAttempt?.requestId !== requestId ||
+          state.finishAttempt.phase !== fromPhase) return {};
+      changed = true;
+      return { finishAttempt: { ...state.finishAttempt, phase: toPhase } };
+    });
+    return changed;
+  },
+  claimAcceptedFinish: (requestId) => {
+    let claimed = false;
+    set((state) => {
+      // ready=false trong lúc coordinator đối soát lại kết nối không vô hiệu
+      // hóa AcceptedJob đã thuộc đúng requestId. Nếu bỏ response tại đây,
+      // attempt sẽ kẹt ở pending và người dùng không có cách tiếp tục.
+      if (state.finishAttempt?.requestId !== requestId ||
+          !['pending', 'unknown'].includes(state.finishAttempt.phase)) return {};
+      claimed = true;
+      return { finishAttempt: { ...state.finishAttempt, phase: 'tracking' } };
+    });
+    return claimed;
+  },
+  clearFinishAttempt: (requestId) => set((state) =>
+    state.finishAttempt?.requestId === requestId ? { finishAttempt: null } : {}),
+
+  beginStopAttempt: (attempt) => {
+    let started = false;
+    set((state) => {
+      if (!state.ready || state.stopAttempt || state.finishAttempt ||
+          state.session?.mappingSessionId !== attempt.mappingSessionId ||
+          !['starting', 'mapping', 'save_failed'].includes(state.session.status)) return {};
+      started = true;
+      return {
+        stopAttempt: { ...attempt, phase: 'pending' },
+        stopResult: null,
+        // Stop supersedes a pending Start job for this same session.
+        startAttempt: null,
+        trackedOperation: state.trackedOperation?.mappingSessionId === attempt.mappingSessionId
+          ? null : state.trackedOperation,
+        processing: false,
+      };
+    });
+    return started;
+  },
+  transitionStopAttempt: (requestId, fromPhase, toPhase) => {
+    let changed = false;
+    set((state) => {
+      if (state.stopAttempt?.requestId !== requestId ||
+          state.stopAttempt.phase !== fromPhase) return {};
+      changed = true;
+      return { stopAttempt: { ...state.stopAttempt, phase: toPhase } };
+    });
+    return changed;
+  },
+  finishStop: ({ requestId, mappingSessionId, stopDelivery }) => {
+    let finished = false;
+    set((state) => {
+      if (state.stopAttempt?.requestId !== requestId ||
+          state.stopAttempt.mappingSessionId !== mappingSessionId) return {};
+      finished = true;
+      return {
+        session: state.session?.mappingSessionId === mappingSessionId ? null : state.session,
+        viewerContext: state.viewerContext?.kind === 'mapping' &&
+          state.viewerContext.mappingSessionId === mappingSessionId ? null : state.viewerContext,
+        stopAttempt: null,
+        stopResult: { mappingSessionId, stopDelivery },
+        lastStoppedSessionId: mappingSessionId,
+        processing: false,
+        lastError: null,
+      };
+    });
+    return finished;
+  },
+
+  selectTrackedJob: ({ jobId, type, requestId, acceptedSession = null,
+    mappingSessionId = null, mappingName = null }) =>
     set((state) => {
       const nextSession = acceptedSession ?? (
         type === 'finish_mapping' && state.session
@@ -155,6 +328,8 @@ export const useMappingWorkflowStore = create((set) => ({
           jobId,
           type,
           requestId,
+          mappingSessionId: mappingSessionId ?? acceptedSession?.mappingSessionId ??
+            state.session?.mappingSessionId ?? null,
           mappingName,
           status: 'accepted',
           result: null,
@@ -184,6 +359,7 @@ export const useMappingWorkflowStore = create((set) => ({
     set({
       session: null,
       viewerContext: null,
+      startAttempt: null,
       processing: false,
       lastError: error,
     }),
@@ -205,6 +381,7 @@ export const useMappingWorkflowStore = create((set) => ({
       return {
         session: nextSession,
         viewerContext: nextSession ? { kind: 'mapping', mappingSessionId } : null,
+        startAttempt: null,
         processing: false,
         lastError: nextSession
           ? null
@@ -217,6 +394,10 @@ export const useMappingWorkflowStore = create((set) => ({
   retainLiveAfterSaveFailure: (error) =>
     set((state) => ({
       session: state.session ? { ...state.session, status: 'save_failed' } : null,
+      finishAttempt: null,
+      stopAttempt: null,
+      stopResult: null,
+      lastStoppedSessionId: null,
       processing: false,
       lastError: error,
     })),
@@ -224,6 +405,8 @@ export const useMappingWorkflowStore = create((set) => ({
   finishWithSavedContext: ({ kind = 'saved', mapId, mapRevision }) =>
     set((state) => ({
       session: null,
+      startAttempt: null,
+      finishAttempt: null,
       viewerContext: { kind, mapId, mapRevision },
       processing: false,
       lastError: null,
@@ -242,11 +425,26 @@ export const useMappingWorkflowStore = create((set) => ({
       lastError: cause,
     }),
 
+  discardInactiveStart: (jobId, priorViewerContext) =>
+    set((state) => state.trackedOperation?.jobId === jobId ? {
+      session: null,
+      trackedOperation: null,
+      startAttempt: null,
+      viewerContext: priorViewerContext?.kind === 'saved' ? priorViewerContext : null,
+      processing: false,
+      lastError: null,
+    } : {}),
+
   reset: () => {
     observedJobs.clear();
     set({
       session: null,
       trackedOperation: null,
+      startAttempt: null,
+      finishAttempt: null,
+      stopAttempt: null,
+      stopResult: null,
+      lastStoppedSessionId: null,
       viewerContext: null,
       catalogRefreshRevision: 0,
       processing: false,

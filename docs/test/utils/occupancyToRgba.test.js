@@ -13,11 +13,11 @@ test('occupancyToRgba ánh xạ đúng bảng màu đặc trưng', () => {
   assert.equal(rgba[10], 197);
   assert.equal(rgba[11], 255);
 
-  // Ô (0): Free -> Trắng [255, 255, 255, 255]
+  // Ô (0): Free -> Vàng nhạt #FFFFCC [255, 255, 204, 255]
   // Vị trí: col 1, row 0 (ROS) -> Canvas row 1, col 1 -> index = (1 + 1 * 2) * 4 = 12
   assert.equal(rgba[12], 255);
   assert.equal(rgba[13], 255);
-  assert.equal(rgba[14], 255);
+  assert.equal(rgba[14], 204);
   assert.equal(rgba[15], 255);
 
   // Ô (100): Occupied -> Đen [0, 0, 0, 255]
@@ -50,24 +50,24 @@ test('TC-9.1-OFFICIAL-4X3: official fixture 4x3 deep-compare đủ 48 RGBA bytes
   assert.equal(rgba.length, 48);
 
   // Kỳ vọng 48 bytes sau khi flip Y:
-  // Canvas row 0 (ROS row 2): [-1, 50, 0, 100] -> Unknown, 128, White, Black
-  // Canvas row 1 (ROS row 1): [100, 0, 50, -1] -> Black, White, 128, Unknown
-  // Canvas row 2 (ROS row 0): [0, 100, -1, 50] -> White, Black, Unknown, 128
+  // Canvas row 0 (ROS row 2): [-1, 50, 0, 100] -> Unknown, 128, Yellow, Black
+  // Canvas row 1 (ROS row 1): [100, 0, 50, -1] -> Black, Yellow, 128, Unknown
+  // Canvas row 2 (ROS row 0): [0, 100, -1, 50] -> Yellow, Black, Unknown, 128
   const expectedRgba = new Uint8ClampedArray([
     // Canvas row 0
     176, 190, 197, 255,   // col 0: -1 -> Unknown
     128, 128, 128, 255,   // col 1: 50 -> 50% gray
-    255, 255, 255, 255,   // col 2: 0  -> Free white
+    255, 255, 204, 255,   // col 2: 0  -> Free yellow
     0, 0, 0, 255,         // col 3: 100 -> Occupied black
 
     // Canvas row 1
     0, 0, 0, 255,         // col 0: 100 -> Occupied black
-    255, 255, 255, 255,   // col 1: 0   -> Free white
+    255, 255, 204, 255,   // col 1: 0   -> Free yellow
     128, 128, 128, 255,   // col 2: 50  -> 50% gray
     176, 190, 197, 255,   // col 3: -1  -> Unknown
 
     // Canvas row 2
-    255, 255, 255, 255,   // col 0: 0   -> Free white
+    255, 255, 204, 255,   // col 0: 0   -> Free yellow
     0, 0, 0, 255,         // col 1: 100 -> Occupied black
     176, 190, 197, 255,   // col 2: -1  -> Unknown
     128, 128, 128, 255,   // col 3: 50  -> 50% gray

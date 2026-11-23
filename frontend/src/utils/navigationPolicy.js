@@ -1,4 +1,4 @@
-// Policy của demo Chặng 7, không phải chứng nhận an toàn cho robot thật.
+// Policy kiểm tra dữ liệu điều hướng; không thay thế xác nhận từ robot.
 export const POSE_STALE_MS = 2000;
 export const TRANSPORT_STALE_MS = 2000;
 export const MAX_TRAJECTORY_POINTS = 2000;
