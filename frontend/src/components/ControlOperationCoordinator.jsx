@@ -59,7 +59,7 @@ export default function ControlOperationCoordinator({ children }) {
                 freshnessToken: null, tokenDeadline: null, leaseDeadline: null,
                 stopUnconfirmed: false, stopState: null,
                 pendingStopRequestId: null, stopRequestPhase: null, controlError: null,
-                commandResult: null, controlGeneration: 0, hardwareReady: false,
+                commandResult: null, controlGeneration: 0,
                 cameraId: null, generation: 0, lastFrameAt: null, cameraError: null,
             });
         };

@@ -12,10 +12,8 @@
     "./stableStringify": "./src/stableStringify.js",
     "./controlEvidence": "./src/controlEvidence.js",
     "./controlStreamFence": "./src/controlStreamFence.js",
-    "./mockMotionSource": "./src/mockMotionSource.js",
     "./controlAuthority": "./src/controlAuthority.js",
-    "./mappingDriveGate": "./src/mappingDriveGate.js",
-    "./mockMappingSource": "./src/mockMappingSource.js"
+    "./mappingDriveGate": "./src/mappingDriveGate.js"
   },
   "dependencies": {
     "@robot-hmi/contracts": "file:../contracts"

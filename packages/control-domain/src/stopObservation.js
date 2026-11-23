@@ -18,9 +18,9 @@ export function acceptsStationarySample({ sample, cursor, command, requiredRevis
         Number.isSafeInteger(sample.sourceSequence) && sample.sourceSequence > 0 &&
         sample.sourceSequence === cursor.sourceSequence &&
         Number.isSafeInteger(command.commandRevision) && command.commandRevision >= 0 &&
-        Number.isSafeInteger(sample.appliedCommandRevision) &&
-        sample.appliedCommandRevision === command.commandRevision &&
-        sample.appliedCommandRevision >= requiredRevision &&
+        Number.isSafeInteger(sample.commandRevisionAtReceipt) &&
+        sample.commandRevisionAtReceipt === command.commandRevision &&
+        sample.commandRevisionAtReceipt >= requiredRevision &&
         Number.isFinite(sample.observedMono) && Number.isFinite(nowMono) &&
         nowMono >= sample.observedMono && nowMono - sample.observedMono < maxAgeMs &&
         isZero(sample.velocity) && isZero(command.velocity));
@@ -41,7 +41,7 @@ export function acceptsStopSample({
     if (sample.sourceEpoch !== baseline.sourceEpoch) return false;
     if (!Number.isSafeInteger(sample.sourceSequence) || sample.sourceSequence <= baseline.sourceSequence) return false;
     if (!Number.isSafeInteger(stopCommandRevision) || stopCommandRevision < 1 ||
-        sample.appliedCommandRevision !== stopCommandRevision) return false;
+        sample.commandRevisionAtReceipt !== stopCommandRevision) return false;
     if (!Number.isFinite(issuedMono) || !Number.isFinite(sample.observedMono) ||
         !Number.isFinite(nowMono) || sample.observedMono <= issuedMono ||
         nowMono < sample.observedMono || nowMono - sample.observedMono >= maxAgeMs) return false;

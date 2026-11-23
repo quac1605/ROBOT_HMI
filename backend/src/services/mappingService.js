@@ -7,30 +7,24 @@ import { randomUUID } from 'node:crypto';
 import {
     StartMappingResponseSchema,
     StopMappingResponseSchema,
-    FinishMappingResponseSchema,
     MappingSessionSchema,
 } from '@robot-hmi/contracts/mapping';
 import { reserveBusinessOperation } from '../db/businessLedger.js';
 import { withTransaction } from '../db/transaction.js';
-
-const FIXTURE_YAML = `image: grid.json\nresolution: 0.05\norigin: [0.0, 0.0, 0.0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n`;
+import { unsupportedRosOperation } from '../ros/unsupportedRosOperation.js';
 
 export function createMappingService({
     pool,
-    mapPersistence,
-    adapter,
     motionGate,
     mappingDriveGate,
-    assertMappingFinishSafe,
     sharedRobotState,
     jobService,
     slamCommand,
     requestControlStop = null,
     allowMappingRestartAfterStop = null,
     getStartObservation = null,
-    lifecycle,
 }) {
-    if (!mappingDriveGate || typeof assertMappingFinishSafe !== 'function' ||
+    if (!mappingDriveGate ||
         typeof slamCommand?.isReady !== 'function' ||
         typeof slamCommand?.publishStart !== 'function' ||
         typeof slamCommand?.stop !== 'function') {
@@ -80,7 +74,6 @@ export function createMappingService({
         let ticket;
         let reservedId = null;
         let accepted = null;
-        let adapterAttempted = false;
         let commandAttempted = false;
         const conflict = code => Object.assign(new Error(code), { code, status: 409 });
 
@@ -161,8 +154,6 @@ export function createMappingService({
             });
             assertReserved();
             if (!running) throw conflict('MAPPING_START_UNCERTAIN');
-            adapterAttempted = true;
-            adapter.startMapping(reservedId);
             assertReserved();
             if (typeof getStartObservation === 'function') {
                 startEvidence = {
@@ -176,7 +167,7 @@ export function createMappingService({
             // transport evidence, not an acknowledgement from the robot.
             commandAttempted = true;
             if (!slamCommand.publishStart(dto.name)) throw conflict('MAPPING_START_UNCERTAIN');
-            // Chưa có mẫu nguồn mapping mới thì pose phải null; observer ở mục 6 cấp pose.
+            // Pose chỉ được cấp lại khi nhận /odom thật từ robot.
             sharedRobotState.update({ mode: 'mapping', activeMap: null,
                 pose: null, poseSourceUpdateAgeMs: null,
                 localization: { status: 'unknown', reason: 'MAPPING_STARTING' } });
@@ -194,7 +185,7 @@ export function createMappingService({
             const gate = mappingDriveGate.getState();
             if (reservedId && gate?.mappingSessionId === reservedId) {
                 let explicitStop = gate.phase === 'stopping';
-                if (!explicitStop && !adapterAttempted && !commandAttempted) {
+                if (!explicitStop && !commandAttempted) {
                     // The reservation can precede a transaction rollback. Wait
                     // on the same principal lock as the ledger, then inspect the
                     // committed active row; a plain read could race an uncertain
@@ -223,9 +214,6 @@ export function createMappingService({
                     try { slamCommand.stop(); } catch { /* Reconnect also sends STOP. */ }
                     if (startEvidence?.sessionId === reservedId) startEvidence.interrupted = true;
                 }
-                if (adapterAttempted && !explicitStop) {
-                    try { adapter.finishMapping(reservedId); } catch { /* Giữ fault bên dưới. */ }
-                }
                 // DB/network lỗi có thể có kết quả commit chưa biết. Giữ reservation + fault;
                 // không mở robot cho lease mới khi session thật còn chưa xác định.
                 if (!explicitStop) {
@@ -240,7 +228,7 @@ export function createMappingService({
                         error: { code: 'MAPPING_START_UNCERTAIN', message: 'Cần recovery phiên mapping.' },
                     }).catch(() => {});
                 }
-                // Recovery phải reconcile ledger/job/session và đóng producer trước khi
+                // Recovery phải reconcile ledger/job/session trước khi
                 // clearSession(reservedId). Không tự mở lại gate trong catch tổng quát này.
             }
             throw error;
@@ -261,8 +249,6 @@ export function createMappingService({
         function cleanupClosedSession(stopRequestId) {
             // A replay for an old session must never clear or STOP a newer one.
             if (mappingDriveGate.getState()?.mappingSessionId === dto.mappingSessionId) {
-                try { adapter.finishMapping(dto.mappingSessionId); }
-                catch { /* The live mock producer is best effort after durable close. */ }
                 mappingDriveGate.clearSession(dto.mappingSessionId);
             }
             const state = sharedRobotState.getSnapshot();
@@ -279,7 +265,6 @@ export function createMappingService({
                     activeMappingSessionId: null,
                     activeMap: null,
                     pose: null, poseSourceUpdateAgeMs: null,
-                    velocity: { linearX: 0, angularZ: 0 },
                 });
             }
             // The control stop remains unconfirmed; only zero-velocity SLAM
@@ -348,114 +333,10 @@ export function createMappingService({
         return StopMappingResponseSchema.parse(accepted.body);
     }
 
-    async function restoreAfterFailedFinish(mappingSessionId) {
-        // Sau lỗi DB, không đoán transaction đã rollback hay commit thành công.
-        // Chỉ cho retry lưu khi DB chứng minh session vẫn recoverable; vẫn khóa lái.
-        try {
-            const found = await pool.query(
-                'SELECT active,status FROM mapping_sessions WHERE id=$1',
-                [mappingSessionId],
-            );
-            if (found.rowCount === 1 && found.rows[0].active === true &&
-                ['mapping', 'save_failed'].includes(found.rows[0].status)) {
-                mappingDriveGate.finishFailed(mappingSessionId);
-                return;
-            }
-        } catch {
-            // Giữ gate finishing nếu chưa biết trạng thái; operator dùng recovery.
-        }
-    }
-
-    async function finishMapping(dto, principal, assertCurrent) {
-        assertCurrent?.();
-        let ticket;
-        let ownsFinishGate = false;
-        let accepted;
-        try {
-            accepted = await mapPersistence.acceptFinish({
-                principalScope: principal,
-                requestId: dto.requestId,
-                mappingSessionId: dto.mappingSessionId,
-                name: dto.name,
-                beforeAccept() {
-                    assertCurrent?.();
-                    ticket = assertMappingFinishSafe(dto.mappingSessionId);
-                    mappingDriveGate.beginFinish(dto.mappingSessionId);
-                    ownsFinishGate = true;
-                },
-            });
-        } catch (error) {
-            if (ownsFinishGate) await restoreAfterFailedFinish(dto.mappingSessionId);
-            throw error;
-        }
-
-        if (accepted.replayed) {
-            assertCurrent?.();
-            return FinishMappingResponseSchema.parse(accepted.body);
-        }
-
-        const jobId = accepted.body.jobId;
-        let snapshot;
-        try {
-            // Stop xảy ra khi transaction await làm ticket hết hiệu lực.
-            motionGate.assert(ticket);
-            assertCurrent?.();
-            snapshot = adapter.getMappingGrid(dto.mappingSessionId);
-        } catch (error) {
-            await mapPersistence.failAcceptedFinish(jobId,
-                error.code || 'MAPPING_GRID_UNAVAILABLE');
-            await restoreAfterFailedFinish(dto.mappingSessionId);
-            throw error;
-        }
-
-        jobService.broadcastJobUpdated({
-            jobId, type: 'finish_mapping', status: 'accepted',
-            result: null, error: null, createdAt: new Date().toISOString(),
-        });
-
-        void (async () => {
-            try {
-                await mapPersistence.runFinish({ jobId, snapshot, yaml: FIXTURE_YAML });
-            } catch {
-                // Grid sống và session vẫn tồn tại để retry requestId mới.
-                await restoreAfterFailedFinish(dto.mappingSessionId);
-                const failedJob = await jobService.getJob(jobId).catch(() => null);
-                if (failedJob) jobService.broadcastJobUpdated(failedJob);
-                return;
-            }
-
-            // Job đã durable completed. Cleanup lỗi không được đổi job thành failed.
-            try {
-                adapter.finishMapping(dto.mappingSessionId);
-                mappingDriveGate.finishSucceeded(dto.mappingSessionId);
-                const state = sharedRobotState.getSnapshot();
-                if (state.activeMappingSessionId === dto.mappingSessionId) {
-                    sharedRobotState.update({
-                        mode: state.mode === 'mapping' ? 'idle' : state.mode,
-                        activeMappingSessionId: null,
-                        pose: null, poseSourceUpdateAgeMs: null,
-                    });
-                }
-            } catch {
-                mappingDriveGate.clearSession(dto.mappingSessionId);
-                sharedRobotState.update({
-                    mode: 'fault', activeMappingSessionId: null,
-                    motionInhibited: true, motionInhibitReason: 'MAPPING_CLEANUP_UNCERTAIN',
-                });
-            }
-            const finishedJob = await jobService.getJob(jobId);
-            jobService.broadcastJobUpdated(finishedJob);
-        })().catch(() => {
-            // Notification lỗi không hồi sinh session hoặc sửa terminal job.
-        });
-
-        return FinishMappingResponseSchema.parse(accepted.body);
-    }
-
     return {
         getActiveMappingSession,
         startMapping,
         stopMapping,
-        finishMapping,
+        finishMapping: unsupportedRosOperation,
     };
 }

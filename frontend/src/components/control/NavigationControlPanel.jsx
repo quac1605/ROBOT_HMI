@@ -166,8 +166,7 @@ export function NavigationControlProvider({ children }) {
   const robotFresh = !robot.error && Number.isFinite(robot.lastReceivedAt) &&
     now >= robot.lastReceivedAt && now - robot.lastReceivedAt < CONTROL_POLICY.robotStaleMs;
   const reasons = controlRobotReasons(robot.snapshot, !robotFresh, 'acquire', CONTEXT);
-  const profileReady = control.controlProfile === 'mock' ||
-    (control.controlProfile === 'hardware' && control.hardwareReady === true);
+  const profileReady = control.controlProfile === 'hardware';
   const ownsCurrentLease = Boolean(ownedLeaseId) && ownedLeaseId === control.lease?.leaseId;
   const manualEnabled = acquiring || ownsCurrentLease;
   const canAcquire = profileReady && control.ready && !control.stopUnconfirmed &&

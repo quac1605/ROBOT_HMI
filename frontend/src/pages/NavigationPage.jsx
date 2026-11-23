@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, Grid, IconButton, MenuItem, Select, Stack, Typography } from '@mui/material';
 import PageFrame from '../components/layout/PageFrame.jsx';
-import NavigationWorkspace from '../components/navigation/NavigationWorkspace.jsx';
 import RosNavigationWorkspace from '../components/navigation/RosNavigationWorkspace.jsx';
 import NavigationDriveCamera from '../components/navigation/NavigationDriveCamera.jsx';
 import NavigationControlPanel, {
   NavigationControlProvider, NavigationControlToolbar,
 } from '../components/control/NavigationControlPanel.jsx';
-import MissionPanel from '../components/navigation/MissionPanel.jsx';
-import WaypointEditor from '../components/navigation/WaypointEditor.jsx';
 import RobotStatusCard from '../components/status/RobotStatusCard.jsx';
 import { useRobotClient } from '../hooks/useRobotClient.js';
 import { useRosMap } from '../hooks/useRosMap.js';
@@ -19,7 +16,6 @@ import { useControlStore } from '../state/controlStore.js';
 import { useMissionStore } from '../state/missionStore.js';
 import { useRobotStore } from '../stores/robotStore.js';
 
-const keyOf = map => JSON.stringify([map.id, map.revision]);
 const MAPPING_BLOCK_REASON = 'Đang có phiên SLAM. Hãy Dừng phiên mapping trước khi chuyển sang AUTO.';
 export default function NavigationPage() {
   const client = useRobotClient();
@@ -40,8 +36,6 @@ export default function NavigationPage() {
   const deleteLock = useRef(false);
   const deleteIntent = useRef(0);
   const catalogRequest = useRef(0);
-  const [mapSource, setMapSource] = useState(() =>
-    typeof client.getRosMap === 'function' ? 'ros' : 'saved');
   const [selectionMode, setSelectionMode] = useState(null);
   const [selectionStatus, setSelectionStatus] = useState('');
   const [originalPosition, setOriginalPosition] = useState(undefined);
@@ -51,7 +45,6 @@ export default function NavigationPage() {
   const mapSelectionIntent = useRef(0);
   const catalogRevision = useMappingWorkflowStore(state => state.catalogRefreshRevision);
   const mappingSession = useMappingWorkflowStore(state => state.session);
-  const selectedMap = useNavigationWorkflowStore(state => state.selectedMap);
   const activeMissionId = useMissionStore(state => state.activeMissionId);
   // Pose/velocity arrive continuously; only these booleans affect the page.
   // The map/status children own their own pose and freshness subscriptions.
@@ -61,33 +54,26 @@ export default function NavigationPage() {
     Number.isInteger(robotMapSelection?.odomSequence) &&
     Number.isInteger(state.snapshot?.poseObservationSequence) &&
     state.snapshot.poseObservationSequence >= robotMapSelection.odomSequence);
-  const remoteMaps = client.kind === 'remote';
-  const supportsRosMap = typeof client.getRosMap === 'function';
-  const showRosSource = remoteMaps || mapSource === 'ros';
   const robotMapCommandReady = ['sent', 'observed'].includes(robotMapSelection?.status) &&
     robotMapSelection.mapId === candidateMapId && maps.some(map => map.id === robotMapSelection.mapId);
   const robotMapObserved = robotMapSelection?.status === 'observed' &&
     robotMapSelection.mapId === candidateMapId && maps.some(map => map.id === robotMapSelection.mapId);
   const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap(
-    showRosSource && (!remoteMaps || robotMapObserved),
-    remoteMaps ? robotMapSelection?.selectionId || 'unselected' : 'default');
-  const activeRosMapModel = remoteMaps && !robotMapObserved ? null : rosMapModel;
-  const robotPoseFreshForSelection = !remoteMaps || Boolean(robotMapObserved && poseObservedAfterSelection);
-  const savedMapKey = selectedMap && maps.some(map => keyOf(map) === keyOf(selectedMap))
-    ? keyOf(selectedMap) : '';
-  const showSavedMap = !remoteMaps && !showRosSource && Boolean(selectedMap) && !loading;
+    robotMapObserved, robotMapSelection?.selectionId || 'unselected');
+  const activeRosMapModel = !robotMapObserved ? null : rosMapModel;
+  const robotPoseFreshForSelection = Boolean(robotMapObserved && poseObservedAfterSelection);
   const mappingActive = Boolean(mappingSession || robotMappingActive);
   const initialPoseBlockReason = mappingActive ? MAPPING_BLOCK_REASON : '';
   const robotMapTimedOut = robotMapSelection?.status === 'sent' &&
     selectionClock - robotMapSelection.sentAt >= 30000;
 
   useEffect(() => {
-    if (remoteMaps) useNavigationWorkflowStore.getState().setSelectedMap(null);
+    useNavigationWorkflowStore.getState().setSelectedMap(null);
     return () => {
       mapSelectionIntent.current += 1;
       deleteIntent.current += 1;
     };
-  }, [remoteMaps]);
+  }, []);
 
   function mappingActiveNow() {
     const snapshot = useRobotStore.getState().snapshot;
@@ -118,7 +104,7 @@ export default function NavigationPage() {
         setSelectionStatus(MAPPING_BLOCK_REASON);
         return;
       }
-      if (mode === 'goal' && remoteMaps && (!robotMapObserved || !originalPosition)) {
+      if (mode === 'goal' && (!robotMapObserved || !originalPosition)) {
         setSelectionMode(null);
         setSelectionStatus('Hãy chọn điểm hiện tại trên bản đồ mới trước khi đặt đích.');
         return;
@@ -128,7 +114,7 @@ export default function NavigationPage() {
         ? 'Nhấn vào điểm đích trên bản đồ rồi kéo theo hướng robot cần quay.' : '');
       return;
     }
-    if (remoteMaps && !robotMapCommandReady) {
+    if (!robotMapCommandReady) {
       setSelectionStatus('Hãy xác nhận bản đồ và gửi /selected_map trước khi chuyển AUTO.');
       return;
     }
@@ -147,9 +133,9 @@ export default function NavigationPage() {
       setOriginalPosition(result.originalPosition);
       useNavigationWorkflowStore.getState().clearDraft();
       setSelectionMode('initial');
-      setSelectionStatus(remoteMaps && !robotMapObserved
+      setSelectionStatus(!robotMapObserved
         ? 'Đã gửi AUTO qua /cmd_in. Đang chờ /map và /odom của bản đồ đã chọn trước khi đặt vị trí hiện tại.'
-        : showRosSource && !activeRosMapModel
+        : !activeRosMapModel
           ? 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Chọn vị trí hiện tại ngay khi ROS /map xuất hiện.'
           : 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Hãy chọn vị trí hiện tại trên bản đồ ngay.');
     } catch (cause) {
@@ -165,7 +151,7 @@ export default function NavigationPage() {
   }
 
   async function selectInitialPose(pose) {
-    if (remoteMaps && !robotMapObserved) return;
+    if (!robotMapObserved) return;
     if (mappingActiveNow()) {
       setSelectionMode(null);
       setSelectionStatus(MAPPING_BLOCK_REASON);
@@ -197,7 +183,7 @@ export default function NavigationPage() {
       setSelectionStatus(MAPPING_BLOCK_REASON);
       return;
     }
-    if (remoteMaps && (!robotMapObserved || !originalPosition)) {
+    if ((!robotMapObserved || !originalPosition)) {
       setSelectionMode(null);
       setSelectionStatus('Hãy chọn điểm hiện tại trên bản đồ mới trước khi đặt đích.');
       return;
@@ -223,7 +209,7 @@ export default function NavigationPage() {
   }
 
   async function selectRobotMap() {
-    if (!remoteMaps || !candidateMapId || deleteLock.current || robotMapSelectionBusy || mappingActiveNow() ||
+    if (!candidateMapId || deleteLock.current || robotMapSelectionBusy || mappingActiveNow() ||
         poseLock.current || poseBusy || activeMissionId ||
         !maps.some(map => map.id === candidateMapId)) return;
     const intent = ++mapSelectionIntent.current;
@@ -302,7 +288,7 @@ export default function NavigationPage() {
     const selectionId = robotMapSelection?.selectionId;
     // Keep observing after the first /map and /odom. Another browser can select
     // a different map, or rosbridge can disconnect while this page stays open.
-    if (!remoteMaps || !selectionId ||
+    if (!selectionId ||
         !['sent', 'observed'].includes(robotMapSelection.status)) return undefined;
     let active = true;
     let timer;
@@ -360,48 +346,34 @@ export default function NavigationPage() {
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
     };
-  }, [client, remoteMaps, robotMapSelection?.selectionId, robotMapSelection?.status]);
+  }, [client, robotMapSelection?.selectionId, robotMapSelection?.status]);
 
   useEffect(() => {
     let active = true;
     const request = ++catalogRequest.current;
     const current = () => active && request === catalogRequest.current;
-    if (remoteMaps) {
-      client.listRobotMaps().then(catalog => {
-        if (!current()) return;
-        setMaps(catalog.maps);
-        setInvalidMapCount(catalog.invalidCount);
-        setCandidateMapId(previous => catalog.maps.some(map => map.id === previous) ? previous : '');
-        setError(null);
-      }).catch(cause => {
-        if (!current()) return;
-        setMaps([]);
-        setInvalidMapCount(0);
-        setCandidateMapId('');
-        setError(`Không đọc được thư mục bản đồ: ${cause.message}`);
-      }).finally(() => { if (current()) setLoading(false); });
-      return () => { active = false; };
-    }
-    client.listMaps().then(catalog => {
+    client.listRobotMaps().then(catalog => {
       if (!current()) return;
-      setMaps(catalog);
+      setMaps(catalog.maps);
+      setInvalidMapCount(catalog.invalidCount);
+      setCandidateMapId(previous => catalog.maps.some(map => map.id === previous) ? previous : '');
       setError(null);
-      const store = useNavigationWorkflowStore.getState();
-      const selected = catalog.find(map => store.selectedMap && keyOf(map) === keyOf(store.selectedMap))
-        || catalog.find(map => map.status === 'ready') || null;
-      store.setSelectedMap(selected);
     }).catch(cause => {
-      if (current()) setError(cause.message);
+      if (!current()) return;
+      setMaps([]);
+      setInvalidMapCount(0);
+      setCandidateMapId('');
+      setError(`Không đọc được thư mục bản đồ: ${cause.message}`);
     }).finally(() => { if (current()) setLoading(false); });
     return () => { active = false; };
-  }, [client, catalogRevision, refresh, remoteMaps]);
+  }, [client, catalogRevision, refresh]);
 
   return (
     <PageFrame>
       <Stack spacing={2}>
         <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Typography variant="h6">Điều hướng</Typography>
-          {remoteMaps ? <>
+          <>
             <Select id="map-selector-select" size="small" displayEmpty
               open={mapMenuOpen} onOpen={() => setMapMenuOpen(true)} onClose={() => setMapMenuOpen(false)}
               disabled={mapDeleteBusy || robotMapSelectionBusy}
@@ -437,45 +409,22 @@ export default function NavigationPage() {
             <Button size="small" variant="outlined" data-testid="refresh-robot-maps"
               disabled={mapDeleteBusy}
               onClick={() => setRefresh(value => value + 1)}>Làm mới danh sách</Button>
-          </> : <Select id="map-selector-select" size="small" displayEmpty
-            value={showRosSource ? 'ros' : savedMapKey}
-            onOpen={() => setRefresh(value => value + 1)}
-            onChange={event => {
-              if (event.target.value === 'ros') {
-                selectionIntent.current += 1;
-                setSelectionMode(null);
-                setMapSource('ros');
-                return;
-              }
-              const selected = maps.find(map => keyOf(map) === event.target.value);
-              if (selected) {
-                selectionIntent.current += 1;
-                setSelectionMode(null);
-                setMapSource('saved');
-                useNavigationWorkflowStore.getState().setSelectedMap(selected);
-              }
-            }}>
-            <MenuItem value="" disabled>Chọn bản đồ để xem</MenuItem>
-            {supportsRosMap && <MenuItem value="ros">ROS /map (trực tiếp)</MenuItem>}
-            {maps.map(map => <MenuItem key={keyOf(map)} value={keyOf(map)}>
-              {map.name} ({map.revision})
-            </MenuItem>)}
-          </Select>}
-          {showRosSource && activeRosMapModel && <Chip size="small" color={rosMapError ? 'warning' : 'success'} variant="outlined"
+          </>
+          {activeRosMapModel && <Chip size="small" color={rosMapError ? 'warning' : 'success'} variant="outlined"
             label={`ROS /map${rosMapError ? ' (kết nối gián đoạn)' : ''} · ${activeRosMapModel.geometry.width}×${activeRosMapModel.geometry.height} · ${activeRosMapModel.geometry.resolution.toFixed(3)} m/ô`} />}
         </Stack>
         {error && <Alert severity="error">{error}</Alert>}
-        {remoteMaps && !error && !loading && maps.length === 0 && <Alert severity="info" data-testid="robot-map-empty">
+        {!error && !loading && maps.length === 0 && <Alert severity="info" data-testid="robot-map-empty">
           {invalidMapCount ? `Không có bản đồ hợp lệ; đã bỏ qua ${invalidMapCount} bản đồ thiếu hoặc hỏng file.`
             : 'Thư mục bản đồ hiện chưa có bản đồ nào đã lưu hoàn chỉnh.'}
         </Alert>}
-        {remoteMaps && invalidMapCount > 0 && maps.length > 0 && <Alert severity="warning">
+        {invalidMapCount > 0 && maps.length > 0 && <Alert severity="warning">
           Đã bỏ qua {invalidMapCount} bản đồ thiếu hoặc hỏng file.
         </Alert>}
-        {remoteMaps && robotMapSelectionError && <Alert severity="error" data-testid="robot-map-selection-error">
+        {robotMapSelectionError && <Alert severity="error" data-testid="robot-map-selection-error">
           {robotMapSelectionError}
         </Alert>}
-        {remoteMaps && robotMapSelection?.status === 'sent' && <Alert severity={robotMapTimedOut ? 'warning' : 'info'}
+        {robotMapSelection?.status === 'sent' && <Alert severity={robotMapTimedOut ? 'warning' : 'info'}
           data-testid="robot-map-selection-status">
           Đã gửi lựa chọn {maps.find(map => map.id === robotMapSelection.mapId)?.name || robotMapSelection.mapId}
           {' '}qua /selected_map. Đang chờ dữ liệu ROS mới: /map {robotMapSelection.mapMatched
@@ -483,24 +432,24 @@ export default function NavigationPage() {
           {' '}/odom {robotMapSelection.odomObserved ? '✓' : '…'}.
           {robotMapTimedOut && ' Quá 30 giây chưa nhận đủ dữ liệu; kiểm tra node tải bản đồ và kết nối ROS.'}
         </Alert>}
-        {remoteMaps && robotMapSelection?.status === 'observed' && <Alert severity="info"
+        {robotMapSelection?.status === 'observed' && <Alert severity="info"
           data-testid="robot-map-selection-status">
           Đã nhận /map và /odom mới sau khi gửi /selected_map. Robot chưa có ACK xác nhận đã tải đúng bản đồ.
         </Alert>}
-        {remoteMaps && robotMapSelection?.status === 'interrupted' && <Alert severity="warning"
+        {robotMapSelection?.status === 'interrupted' && <Alert severity="warning"
           data-testid="robot-map-selection-status">
           Kết nối ROS hoặc backend bị gián đoạn khi chờ dữ liệu bản đồ. Kiểm tra robot rồi chọn lại bản đồ.
         </Alert>}
-        {remoteMaps && robotMapSelection?.status === 'superseded' && <Alert severity="warning"
+        {robotMapSelection?.status === 'superseded' && <Alert severity="warning"
           data-testid="robot-map-selection-status">
           Có lựa chọn bản đồ mới hơn từ một cửa sổ khác. Làm mới danh sách và chọn lại nếu cần.
         </Alert>}
-        {remoteMaps && robotMapSelection?.status === 'observed' && !robotMapObserved && <Alert severity="warning">
+        {robotMapSelection?.status === 'observed' && !robotMapObserved && <Alert severity="warning">
           {maps.some(map => map.id === robotMapSelection.mapId)
             ? 'Bản đồ đang xem khác lựa chọn trong danh sách. Bản đồ mới chưa được gửi; hãy bấm Xác nhận chọn bản đồ.'
             : 'Bản đồ đã chọn không còn trong thư mục; hãy làm mới danh sách và chọn bản đồ khác.'}
         </Alert>}
-        {showRosSource && rosMapError && <Alert severity="warning">Không đọc được ROS /map: {rosMapError.message}</Alert>}
+        {rosMapError && <Alert severity="warning">Không đọc được ROS /map: {rosMapError.message}</Alert>}
         {/* Camera và lease owner giữ cùng vị trí qua loading/chọn map.
             Chỉ vùng bản đồ thay đổi; không dựng lại video khi catalog cập nhật. */}
         <NavigationControlProvider>
@@ -510,14 +459,12 @@ export default function NavigationPage() {
                 <NavigationControlToolbar selectionMode={selectionMode}
                   onSelectMode={selectPoseMode}
                   canSelectInitial={!poseBusy && originalPosition !== undefined && !activeMissionId &&
-                    !mappingActive && (remoteMaps ? robotMapCommandReady : showRosSource || showSavedMap)}
+                    !mappingActive && robotMapCommandReady}
                   canSelectGoal={!poseBusy && !activeMissionId && !mappingActive &&
-                    (showRosSource ? Boolean(activeRosMapModel) && (!remoteMaps || Boolean(originalPosition))
-                      : showSavedMap)}
+                    (Boolean(activeRosMapModel) && Boolean(originalPosition))}
                   initialPoseBlockReason={initialPoseBlockReason}
                   selectionStatus={selectionStatus} />
-                {showRosSource
-                  ? remoteMaps && !robotMapObserved
+                {!robotMapObserved
                     ? <Typography>{robotMapSelection?.status === 'sent'
                       ? 'Đang chờ /map và /odom mới của bản đồ vừa chọn…'
                       : 'Chọn và xác nhận một bản đồ để robot phát /map và /odom.'}</Typography>
@@ -528,26 +475,14 @@ export default function NavigationPage() {
                       onInitialPoseSelect={selectInitialPose} onGoalSelected={selectGoalPose} />
                     : <Typography>{rosMapMetadata?.status === 'waiting'
                       ? 'Đang chờ dữ liệu ROS /map…'
-                      : 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'}</Typography>
-                  : showSavedMap
-                    ? <NavigationWorkspace currentMap={selectedMap} selectionMode={selectionMode}
-                      initialPosition={originalPosition}
-                      onSelectMode={mode => { selectionIntent.current += 1; setSelectionMode(mode); }} onInitialPoseSelect={selectInitialPose}
-                      onGoalSelected={selectGoalPose} />
-                    : loading ? <CircularProgress /> : <Typography>Không có bản đồ sẵn sàng.</Typography>}
-                {showRosSource && !remoteMaps && <Alert severity="info">
-                  Có thể chọn điểm đích trên ROS /map để cập nhật /cmd_in. Chọn bản đồ đã lưu để tạo tuyến và quản lý nhiệm vụ.
-                </Alert>}
+                      : 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'}</Typography>}
               </Stack>
             </Grid>
             <Grid size={{ xs: 12, md: 4 }}>
               <Stack spacing={2}>
                 <NavigationDriveCamera />
                 <NavigationControlPanel />
-                <RobotStatusCard hidePose={remoteMaps && !robotPoseFreshForSelection} />
-                {showSavedMap && <MissionPanel selectedMap={selectedMap}
-                  originalPosition={originalPosition} onOriginalPositionChange={setOriginalPosition} />}
-                {showSavedMap && <WaypointEditor currentMap={selectedMap} />}
+                <RobotStatusCard hidePose={!robotPoseFreshForSelection} />
               </Stack>
             </Grid>
           </Grid>

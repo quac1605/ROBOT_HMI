@@ -263,7 +263,7 @@ export const API_MANIFEST = Object.freeze({
     method: 'GET',
     path: '/api/cameras/:cameraId/stream',
     successStatus: 200,
-    description: 'Lấy descriptor stream video của camera (file MP4 mock hoặc WebRTC URL).',
+    description: 'Lấy descriptor stream video của camera (WebRTC URL từ camera ROS 2).',
   }),
 
   // ==========================================

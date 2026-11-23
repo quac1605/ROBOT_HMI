@@ -4,7 +4,7 @@
  * CORE AUTHORITY ĐIỀU KHIỂN ROBOT, QUẢN LÝ LEASE VÀ MEASURED STOP OBSERVATION (M7 / CHẶNG 8).
  */
 import { createControlLeaseCore } from './controlLeaseCore.js';
-import { controlRobotReasons, CONTROL_POLICY, ZERO, isZero } from './controlPolicy.js';
+import { controlRobotReasons, CONTROL_POLICY, isZero } from './controlPolicy.js';
 import { createControlRequestRegistry } from './controlRequestRegistry.js';
 import { acceptsFreshMotionSample, acceptsStopSample, acceptsStationarySample } from './stopObservation.js';
 import {
@@ -142,7 +142,7 @@ export function createControlAuthority({
             if (resourceExhausted) return 'CONTROL_RESOURCE_EXHAUSTED';
             const reason = reasonsFor('drive', context)[0];
             if (reason) return reason;
-            if (context.kind === 'mapping' && !acceptsFreshMotionSample({
+            if (!acceptsFreshMotionSample({
                 sample: motionSource.latest(), cursor: motionSource.cursor(),
                 nowMono: now(), maxAgeMs: policy.motionSampleMaxAgeMs,
             })) return 'MOTION_SOURCE_STALE';
@@ -153,13 +153,11 @@ export function createControlAuthority({
             if (isZero(velocity)) {
                 requiredCommandRevision = rev;
             }
-            sharedRobotState.update({ velocity });
         },
         claimMode: (leaseId, context) => {
             claimedLeaseId = leaseId;
             // Mode mapping thuộc vòng đời SLAM. Lease chỉ sở hữu motion.
-            sharedRobotState.update(context.kind === 'mapping'
-                ? { velocity: ZERO } : { mode: 'teleop', velocity: ZERO });
+            if (context.kind === 'manual') sharedRobotState.update({ mode: 'teleop' });
             try { onControlClaimed?.(context); } catch { /* cô lập lỗi hook */ }
         },
         releaseMode: (leaseId, context) => {
@@ -270,7 +268,10 @@ export function createControlAuthority({
                         const confirmation = {
                             requestId: context.requestId,
                             controlGeneration: context.generation,
-                            evidenceKind: 'mock-source-observation',
+                            evidenceKind: 'robot-measured',
+                            sourceId: sample.sourceId,
+                            sourceAgeMs: nowMono - sample.observedMono,
+                            clockDomain: sample.clockDomain,
                             sourceEpoch: sample.sourceEpoch,
                             sourceSequence: sample.sourceSequence,
                             observedAt: sample.observedAt,
@@ -333,7 +334,6 @@ export function createControlAuthority({
 
         const stopRevision = motionSource.writeCommand({ linearX: 0, angularZ: 0 });
         requiredCommandRevision = stopRevision;
-        sharedRobotState.update({ velocity: ZERO });
 
         stopState = {
             requestId: req.requestId,

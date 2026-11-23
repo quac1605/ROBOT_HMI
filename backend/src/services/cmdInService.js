@@ -160,27 +160,10 @@ export function createCmdInService({
             target = [];
             autoPoseSelectionPending = false;
         },
-        onMotionCommand({ origin, velocity = ZERO, poses }) {
-            if (origin === 'mission') {
-                if (Array.isArray(poses) && poses.length) {
-                    const stamp = now();
-                    target = poses.map(pose => poseToPoseStamped(
-                        { x: pose.x, y: pose.y, theta: pose.yaw }, { stamp }));
-                    mode = 'AUTO';
-                    autoPoseSelectionPending = false;
-                    publish(ZERO);
-                }
-            } else if (origin === 'teleop') {
-                // Only an accepted lease or mapping session may have selected a drive mode.
-                if (mode === 'MANUAL' || mode === 'SLAM') publish(velocity);
-                else publish(ZERO);
-            } else if (origin === 'cancel') {
-                setMode('STOP');
-            } else if (origin === 'stop') {
-                // Kết thúc mission mô phỏng không phải phản hồi hoàn thành từ robot.
-                // Không phát lại AUTO target cũ hay STOP ngoài ý định người dùng.
-                if (mode === 'MANUAL' || mode === 'SLAM') publish(ZERO);
-            }
+        onMotionCommand({ origin, velocity = ZERO }) {
+            if (origin !== 'teleop') return false;
+            if (mode === 'MANUAL' || mode === 'SLAM') return publish(velocity);
+            return velocity.linearX === 0 && velocity.angularZ === 0 ? publish(ZERO) : false;
         },
         onRobotState(state) {
             navigationActive = Boolean(state?.activeMissionId) || state?.mode === 'navigating';

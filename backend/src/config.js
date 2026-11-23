@@ -8,7 +8,7 @@
  * 2. Sanitize: Bắt ZodError và chỉ báo tên field lỗi, TUYỆT ĐỐI không in raw process.env
  *    (tránh lộ mật khẩu database hay session secret trong log).
  * 3. Chống secret yếu: Chặn các session secret ví dụ đã công bố trong tài liệu.
- * 4. Adapter mock: Khóa cứng ROBOT_ADAPTER='mock', không tự suy đoán sang real hardware.
+ * 4. Chỉ nhận dữ liệu ROS 2 từ robot; không có nguồn dự phòng mô phỏng.
  */
 import { z } from 'zod';
 
@@ -20,20 +20,19 @@ const ConfigShape = z.object({
     DATABASE_URL: z.string().url(),
     // Session secret tối thiểu 64 hex characters (32 bytes entropy)
     SESSION_SECRET: z.string().regex(/^[a-fA-F0-9]{64,128}$/),
-    ROBOT_ADAPTER: z.literal('mock').default('mock'),
-    // Camera may be real while all motion and mapping still use MockRosAdapter.
-    CAMERA_MEDIA_MODE: z.enum(['demo', 'ros']).default('demo'),
+    ROBOT_ADAPTER: z.literal('ros').default('ros'),
+    CAMERA_MEDIA_MODE: z.literal('ros').default('ros'),
     CAMERA_WHEP_BASE_URL: z.string().url().optional(),
     DATA_DIR: z.string().min(1),
     TRUST_LOOPBACK_PROXY: z.enum(['true', 'false']).default('false'),
     // rosbridge của ROS 2: đọc trạng thái robot (/odom, /cmd_vel) và phát /cmd_in trên cùng
-    // một kết nối. Bỏ trống thì không nối ROS, giữ nguồn mock.
+    // một kết nối. Bắt buộc cấu hình địa chỉ rosbridge của robot.
     ROSBRIDGE_URL: z.preprocess(
         value => (value === '' ? undefined : value),
-        z.string().regex(/^wss?:\/\/[^\s]+$/).optional(),
+        z.string().regex(/^wss?:\/\/[^\s]+$/),
     ),
-    // /map dùng rclpy trực tiếp, độc lập với rosbridge và adapter điều khiển mock.
-    ROS_MAP_ENABLED: z.enum(['true', 'false']).default('false'),
+    // /map dùng rclpy trực tiếp trong cùng ROS_DOMAIN_ID với robot.
+    ROS_MAP_ENABLED: z.literal('true').default('true'),
     ROS_MAP_SETUP: z.string().regex(/^\/opt\/ros\/[a-z0-9]+\/setup\.bash$/)
         .default('/opt/ros/jazzy/setup.bash'),
     // Backend-readable catalog; mount/sync the robot's files on another machine.

@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "assets:demo": "node ../docs/test/scripts/generate_demo_camera_assets.mjs",
     "build": "vite build",
-    "lint": "eslint src tooling ../packages/contracts/src ../packages/control-domain/src",
-    "preview": "vite preview"
+    "lint": "eslint src ../packages/contracts/src ../packages/control-domain/src",
+    "preview": "vite preview",
+    "test:ros-live": "playwright test"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

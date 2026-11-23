@@ -11,7 +11,7 @@ import { z } from 'zod';
 export const ConnectionStatusSchema = z.object({
   status: z.enum(['connecting', 'connected', 'disconnected']),
   connectionEpoch: z.number().int().safe().nonnegative(),
-  controlProfile: z.enum(['mock', 'hardware', 'unknown']),
+  controlProfile: z.enum(['hardware', 'unknown']),
 }).strict();
 
 /**
@@ -24,7 +24,7 @@ export const TransportHelloSchema = z.object({
   // ownerToken dạng hex 64 ký tự (32 byte), sinh ngẫu nhiên cho tab
   ownerToken: z.string().regex(/^[0-9a-fA-F]{64}$/),
   serverBootEpoch: z.string().trim().min(1).max(128),
-  controlProfile: z.literal('mock'), // Chặng 9 không chấp nhận hardware profile.
+  controlProfile: z.literal('hardware'),
 }).strict();
 
 // /map-stream has its own connection identity for cleanup, but must never

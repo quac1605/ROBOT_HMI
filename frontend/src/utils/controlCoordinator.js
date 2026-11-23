@@ -240,7 +240,7 @@ export function createControlCoordinator(client, options = {}) {
                     ...clearedLease,
                     phase: 'idle',
                     ready: false,
-                    controlProfile: client?.kind === 'remote' ? 'unknown' : status.controlProfile,
+                    controlProfile: 'unknown',
                 });
             } else if (status.status === 'connected') {
                 setStore({ controlProfile: status.controlProfile });

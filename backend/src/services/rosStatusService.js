@@ -2,15 +2,13 @@
  * backend/src/services/rosStatusService.js
  *
  * TRẠNG THÁI ROBOT TỪ ROS 2: /odom -> pose, /tf -> mapPose,
- * /cmd_vel -> velocity, /gesture -> gesture (theo config/ros_status.yaml).
+ * /odom.twist.twist -> measured velocity, /gesture -> gesture (theo config/ros_status.yaml).
  * Gom message mới nhất rồi ghi vào sharedRobotState với tần số cố định (publish_rate_hz),
  * nên frontend luôn nhận 'robot.state' đều đặn kể cả khi robot đứng yên (heartbeat).
  */
 import { GESTURE_LOST } from '@robot-hmi/contracts/gesture';
 import { int32ToGesture, odometryToPose, twistToVelocity } from '../ros/rosStatusMessages.js';
 import { createRosTfResolver } from '../ros/rosTfTransforms.js';
-
-const ZERO = Object.freeze({ linearX: 0, angularZ: 0 });
 
 export function createRosStatusService({
     sharedRobotState,
@@ -24,7 +22,7 @@ export function createRosStatusService({
     // false khi client dùng chung (runtime tự start/dispose, vì /cmd_in cũng đi qua nó).
     ownsClient = true,
 }) {
-    const { pose: poseSpec, velocity: velocitySpec, gesture: gestureSpec } = spec.status;
+    const { pose: poseSpec, gesture: gestureSpec } = spec.status;
     let pose = null;
     let poseAt = null;
     let poseConnectionEpoch = null;
@@ -32,6 +30,10 @@ export function createRosStatusService({
     let velocity = null;
     let velocityAt = null;
     let velocityConnectionEpoch = null;
+    let motionObservation = null;
+    let motionSequence = 0;
+    let lastMotionStamp = null;
+    const motionListeners = new Set();
     let gesture = null;
     let gestureAt = null;
     let gestureConnectionEpoch = null;
@@ -44,6 +46,8 @@ export function createRosStatusService({
         const epoch = client.getConnectionEpoch?.() ?? 0;
         if (epoch !== observedConnectionEpoch || !client.isConnected()) {
             tf.clear();
+            motionObservation = null;
+            lastMotionStamp = null;
             observedConnectionEpoch = epoch;
         }
         return epoch;
@@ -57,14 +61,30 @@ export function createRosStatusService({
         poseAt = now();
         poseConnectionEpoch = epoch;
         poseObservationSequence++;
-    });
-    client.subscribe(velocitySpec.topic, { type: velocitySpec.type, throttleMs: velocitySpec.throttle_ms }, msg => {
-        const epoch = currentConnectionEpoch();
-        const next = twistToVelocity(msg);
-        if (!next) { droppedMessages++; return; }
-        velocity = next;
-        velocityAt = now();
+        const measured = twistToVelocity(msg?.twist?.twist);
+        const stamp = msg?.header?.stamp;
+        const validStamp = Number.isSafeInteger(stamp?.sec) && stamp.sec >= 0 &&
+            Number.isInteger(stamp?.nanosec) && stamp.nanosec >= 0 && stamp.nanosec < 1e9;
+        const stampNs = validStamp ? BigInt(stamp.sec) * 1_000_000_000n + BigInt(stamp.nanosec) : null;
+        // Replayed or out-of-order odometry cannot refresh measured-stop evidence.
+        if (!measured || stampNs === null || stampNs <= 0n ||
+            (lastMotionStamp !== null && stampNs <= lastMotionStamp)) return;
+        lastMotionStamp = stampNs;
+        velocity = measured;
+        velocityAt = poseAt;
         velocityConnectionEpoch = epoch;
+        motionObservation = {
+            connectionEpoch: epoch,
+            sourceSequence: ++motionSequence,
+            sourceId: `${poseSpec.topic}/twist`,
+            observedMono: velocityAt,
+            observedAt: new Date().toISOString(),
+            clockDomain: 'system-time',
+            velocity: { ...measured },
+        };
+        for (const listener of motionListeners) {
+            try { listener(structuredClone(motionObservation)); } catch { /* Isolate observers. */ }
+        }
     });
     if (gestureSpec) {
         client.subscribe(gestureSpec.topic, { type: gestureSpec.type, throttleMs: gestureSpec.throttle_ms }, msg => {
@@ -98,7 +118,7 @@ export function createRosStatusService({
         const poseFresh = client.isConnected() && poseAge !== null &&
             poseAge <= poseSpec.timeout_ms && poseConnectionEpoch === epoch;
         const velocityFresh = client.isConnected() && velocityConnectionEpoch === epoch &&
-            velocityAt !== null && t - velocityAt <= velocitySpec.timeout_ms;
+            velocityAt !== null && t - velocityAt <= poseSpec.timeout_ms;
         const gestureFresh = client.isConnected() && gestureConnectionEpoch === epoch &&
             gestureAt !== null && t - gestureAt <= gestureSpec?.timeout_ms;
         const frame = mapFrameId();
@@ -109,8 +129,8 @@ export function createRosStatusService({
                 ? tf.resolvePose(pose, frame) : null,
             poseSourceUpdateAgeMs: poseAge === null ? null : Math.round(poseAge),
             poseObservationSequence,
-            // Không có Twist mới từ /cmd_vel thì giá trị hiển thị về 0.
-            velocity: velocityFresh ? { ...velocity } : { ...ZERO },
+            // Thiếu dữ liệu đo phải hiển thị chưa biết, không suy ra robot đứng yên.
+            velocity: velocityFresh ? { ...velocity } : null,
             // Không bật gesture trong spec thì không ghi trường này (giữ null).
             ...(gestureSpec && { gesture: gestureFresh ? { ...gesture } : { ...GESTURE_LOST } }),
         };
@@ -135,9 +155,21 @@ export function createRosStatusService({
         publish,
         getStatus: () => ({ ...snapshot(), droppedMessages }),
         getPoseObservationSequence: () => poseObservationSequence,
+        getMotionCursor: () => ({ connectionEpoch: currentConnectionEpoch(), sourceSequence: motionSequence }),
+        getMotionObservation() {
+            const epoch = currentConnectionEpoch();
+            return client.isConnected() && motionObservation?.connectionEpoch === epoch &&
+                now() - motionObservation.observedMono < 200
+                ? structuredClone(motionObservation) : null;
+        },
+        subscribeMotion(listener) {
+            motionListeners.add(listener);
+            return () => motionListeners.delete(listener);
+        },
         dispose() {
             if (timer) clearEvery(timer);
             timer = null;
+            motionListeners.clear();
             if (ownsClient) client.dispose();
         },
     };

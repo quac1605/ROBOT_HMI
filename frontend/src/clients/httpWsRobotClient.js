@@ -75,10 +75,15 @@ const AuthSessionResponseSchema = z.object({ user: AuthUserSchema }).strict();
 const RosMapStampSchema = z.object({
     sec: z.number().int(), nanosec: z.number().int().min(0).max(999999999),
 }).strict();
+const RosMapReceivedAgeSchema = z.number().finite().nonnegative().nullable().optional();
 const RosMapResponseSchema = z.discriminatedUnion('status', [
-    z.object({ status: z.enum(['disabled', 'waiting', 'offline']) }).strict(),
+    z.object({
+        status: z.enum(['disabled', 'waiting', 'offline']),
+        receivedAgeMs: RosMapReceivedAgeSchema,
+    }).strict(),
     z.object({
         status: z.literal('ready'),
+        receivedAgeMs: RosMapReceivedAgeSchema,
         topic: z.literal('/map'),
         revision: z.string().regex(/^[a-f0-9]{32}$/),
         geometry: z.object({

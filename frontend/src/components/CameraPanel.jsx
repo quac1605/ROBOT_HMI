@@ -41,7 +41,7 @@ export default function CameraPanel({ client, cameraId, generation, onFrame, onF
          */
         async function open() {
             try {
-                // Remote trả WHEP URL + grant ngắn hạn; mock trả URL file demo.
+                // Backend trả WHEP URL + grant ngắn hạn cho camera ROS 2.
                 // Descriptor chứa quyền truy cập, chưa chứa frame/video thực tế.
                 const descriptor = await client.getCameraStream({ cameraId });
                 if (!alive) return; // Cleanup đã chạy trong lúc await
@@ -103,7 +103,7 @@ export default function CameraPanel({ client, cameraId, generation, onFrame, onF
             >
                 {cameraId === 'front' ? 'Trước' : 'Sau'} — {
                     sourceKind === 'webrtc' ? 'Camera ROS trực tiếp' :
-                        sourceKind === 'file' ? 'Video mẫu (mô phỏng)' : 'Đang kết nối'
+                        'Đang kết nối'
                 }
             </Typography>
         </Box>

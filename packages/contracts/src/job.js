@@ -4,7 +4,7 @@ export const JobErrorSchema = z.object({
     code: z.string().min(1), message: z.string().min(1),
 }).strict();
 
-// Không thêm progress/updatedAt vào DTO Chặng 6. Status đã đủ cho demo.
+// Không thêm progress/updatedAt vào DTO Chặng 6. Tiến trình chi tiết cần phản hồi từ robot.
 const base = {
     jobId: z.string().min(1),
     createdAt: z.string().datetime(),

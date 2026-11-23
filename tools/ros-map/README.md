@@ -1,6 +1,13 @@
 # Hiển thị ROS 2 `/map` trên MappingPage và NavigationPage
 
-**Cập nhật 13/11/2026:** Navigation remote cần xác nhận bản đồ trong catalog và publish `/selected_map` trước khi hiện `/map`. Xem [quickstart](../../OPERATIONS_QUICKSTART.md), [hợp đồng](../../readme_ros.md#42a-chọn-bản-đồ-thực-cho-navigationpage), [số đo](../../OPTIMIZATION_BASELINE.md).
+> Hướng dẫn cập nhật 23/11/2026: chỉ dùng dữ liệu ROS 2 thật. Cấu hình chạy:
+> [quickstart](../../OPERATIONS_QUICKSTART.md); hợp đồng ROS:
+> [readme_ros.md](../../readme_ros.md).
+
+Ô trống (`occupancy=0`) dùng màu **#FFFFCC** ở cả Mapping và Navigation;
+ô chưa biết (`-1`) giữ **#B0BEC5**, ô chiếm dụng (`100`) màu đen. Bảng màu nằm
+trong [`occupancy_map_worker.py`](../../backend/src/ros/occupancy_map_worker.py)
+và [`occupancyToRgba.js`](../../frontend/src/utils/occupancyToRgba.js).
 
 `MAP_CATALOG_ROOT` là đường dẫn backend đọc, mặc định `/home/vistar/ket_qua_g3/ban_do`. Nếu khác máy cần mount/sync giữ tên thư mục. Từ 13/11/2026, `/selected_map` gửi tên bản đồ đúng như UI; `ROBOT_MAP_ROOT` không còn được dùng. Backend kiểm YAML/YML + P5 PGM đủ byte, không đọc filesystem từ frontend. Danh sách không cache, đọc tối đa 4 map đồng thời; resolve vẫn kiểm lại và hash toàn raster. Hash JS/Python dùng cùng ô + hình học, không phải ACK có ID từ robot. Source robot đối chiếu ngày 13/11 đã có subscriber `/selected_map` nhận tên thư mục bản đồ; cần kiểm chứng node đang chạy và dữ liệu thực tế.
 
@@ -35,11 +42,9 @@ hiển thị; pose bị ẩn khi map cũ hoặc đang chờ revision thay thế,
 khiển và điều kiện chọn map Navigation vẫn dùng dữ liệu hiện tại. Cần restart
 backend và tải lại frontend để dùng đủ metadata tuổi dữ liệu và giao diện mới.
 
-Kiểm chứng 16/11/2026: 7/7 ca Chromium `mappingRosRetention.spec.js`, 4/4 ca
-`mappingStopFlow.spec.js`, 6/6 ca `navigationRobotMapSelection.spec.js` đạt;
-test backend tuổi message/worker loss và guard chọn map, lint và build remote
-đạt. Browser dùng mock và PNG fixture; chưa xác nhận trên robot thật. Không
-cần migration database cho thay đổi này.
+Các kết quả browser/fixture ngày 16/11/2026 là lịch sử, không phải nghiệm
+thu trên robot. Quy trình test hiện hành dùng `/map` và `/odom` thật ở cuối
+tài liệu. Không cần migration mới cho thay đổi màu bản đồ.
 
 ## Khởi chạy qua LAN trên máy này
 
@@ -50,6 +55,9 @@ NODE_ENV=development
 APP_ORIGIN=https://10.1.10.32:5173
 TRUST_LOOPBACK_PROXY=true
 CAMERA_WHEP_BASE_URL=https://10.1.10.32:5173
+ROBOT_ADAPTER=ros
+CAMERA_MEDIA_MODE=ros
+ROSBRIDGE_URL=ws://127.0.0.1:9090
 ROS_MAP_ENABLED=true
 ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 ```
@@ -67,7 +75,7 @@ báo `CAMERA_ICE_FAILED`, hãy kiểm tra cổng UDP này.
 Từ thư mục `ROBOT_HMI`, chạy một lệnh cho backend và frontend:
 
 ```bash
-HMI_LAN_IP='192.168.1.20' bash tools/run_hmi_lan.sh  # thay bằng IPv4 thật của máy
+HMI_LAN_IP='10.1.10.32' bash tools/run_hmi_lan.sh  # thay bằng IPv4 thật của máy
 ```
 
 Script này đã chạy **cả backend trên cổng 3001** và frontend trên cổng 5173.
@@ -105,28 +113,15 @@ mới. Chip nguồn cho biết kích thước và độ phân giải. Lưới `/
 `rclpy`; `/selected_map`, `/odom` và TF đi qua kết nối rosbridge chung. Nút
 **Chọn điểm hiện tại** gửi AUTO qua `/cmd_in` ngay sau khi lựa chọn đã gửi, kể
 cả lúc còn chờ `/odom`; việc đặt pose/đích trên lưới cần dữ liệu mới. Danh sách
-SQL và snapshot lịch sử chỉ còn phục vụ luồng mock/route/mission legacy, không
-phải nguồn chọn bản đồ Navigation remote. Nút **×** cạnh map mở hộp xác nhận;
+SQL lịch sử được giữ nguyên; không phải nguồn chọn bản đồ Navigation. Nút **×** cạnh map mở hộp xác nhận;
 **Hủy** giữ file, **Đồng ý** xóa bộ file trong catalog phía backend theo quy tắc
 ở [quickstart](../../OPERATIONS_QUICKSTART.md#xóa-bản-đồ-khỏi-thư-mục).
 
-`finish_mapping` hiện vẫn lấy grid từ mock adapter tại
-`backend/src/services/mappingService.js` và `backend/src/runtime.js`. Vì vậy bản đồ
-lịch sử mới tạo bằng luồng này mang nguồn `mock`, không phải snapshot của `/map` ROS.
-Không dùng kết quả lưu đó để đối chiếu độ chính xác của SLAM thật cho tới khi
-đường lưu ROS được triển khai và kiểm thử. Worker `/map` hiện chỉ chuyển metadata
-và PNG tới backend; nó chưa cung cấp mảng ô gốc cho luồng lưu.
-
-Trước khi chuyển `finish_mapping` sang nguồn ROS cần chốt các điểm sau với nhóm
-robot và định dạng map lưu. Đây là các quyết định triển khai, không thể suy ra từ
-PNG live hoặc phép đo trên máy chưa có publisher:
-
-| Hợp đồng cần chốt | Lý do và hướng kiểm chứng |
-| --- | --- |
-| Chọn nguồn lưu khi HMI chạy với ROS | Backend hiện chỉ có `ROBOT_ADAPTER=mock`; cần cấu hình nguồn lưu rõ ràng và trả lỗi khi `/map` không sẵn sàng, không âm thầm lưu lưới mock. Test phải kiểm `source: ros` của asset mới và giữ bản mock cho fixture kiểm thử. |
-| Mốc chụp và độ mới của `/map` | Chốt snapshot nào thuộc phiên mapping và thời điểm sau STOP; publisher có thể còn hiện diện nhưng không phát lưới mới. Kiểm lần nhận, revision và trường hợp nguồn mất hoặc đổi revision trong lúc finish. |
-| Kích thước và định dạng | Contract saved hiện tối đa 262.144 ô/2 MiB, trong khi viewer live nhận tối đa 12 triệu ô. Chọn nâng giới hạn kèm đo RAM/IPC/disk, hoặc từ chối map quá lớn bằng lỗi rõ ràng; không giảm độ phân giải âm thầm. |
-| Metadata/YAML và điều kiện đứng yên | `FIXTURE_YAML` trong `mappingService.js` cố định resolution/origin; cần tạo từ geometry ROS hoặc thay định dạng export. Guard đứng yên hiện dùng mẫu vận tốc mô phỏng của mock adapter; cần nguồn đo vật lý hoặc xác nhận từ robot trước khi coi finish là an toàn trên robot thật. |
+`finish_mapping`, grid/activation SQL và route/mission legacy chưa có tích
+hợp ROS tương ứng nên trả `501 ROS_OPERATION_NOT_SUPPORTED`. Dừng Mapping
+đóng phiên HMI và gửi STOP; không xác nhận robot đã dừng/lưu map. Chờ robot
+ghi YAML/PGM thật rồi làm mới catalog. Worker `/map` phục vụ hiển thị PNG,
+không tự lưu snapshot SQL hoặc tạo dữ liệu thay thế khi mất ROS.
 
 ## Dữ liệu và kiểm tra
 
@@ -202,27 +197,18 @@ message có stamp mới nhưng cùng revision không tạo PNG mới. Ghi riêng
 kích thước PNG, bộ nhớ/CPU worker khi SLAM chạy. So sánh nhiều lần trong cùng
 điều kiện; một lượt đo không đủ kết luận về hiệu năng.
 
-### Bài test tích hợp chủ động qua rosbridge
+### Bài test tích hợp chỉ đọc nguồn robot
 
-`backend/test/rosStatus.live.test.mjs` phát dữ liệu giả vào các topic riêng
-`/hmi_ros_live_<pid>/odom` và `/hmi_ros_live_<pid>/cmd_vel`, rồi kiểm đường
-`rosbridge → rosStatusService → robot.state`, gồm thay đổi giá trị, quá hạn và
-phục hồi. Test này **có publish** trên namespace riêng nên tách khỏi các lệnh
-chỉ đọc ở trên. Test không tạo full runtime, không advertise/publish `/cmd_in`
-và không phát vào `/odom` hoặc `/cmd_vel` của robot:
+`backend/test/rosStatus.live.test.mjs` nhận `/odom` có stamp tăng và vận tốc
+đo, rồi kiểm `/map` qua worker rclpy cùng PNG và palette #FFFFCC. Test chỉ
+subscribe; không tạo topic, không publish dữ liệu/lệnh và không mở full runtime.
+Từ repo root, Node theo `.nvmrc`, rosbridge đang chạy và cùng ROS domain:
 
 ```bash
-cd backend
-ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live
+source /opt/ros/jazzy/setup.bash
+ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live --prefix backend
 ```
 
-Chạy sau khi rosbridge của môi trường kiểm thử đã mở. Test này chứng minh luồng
-trạng thái qua ROS 2 và rosbridge bằng message kiểm thử; đối chiếu nguồn `/odom`
-thật và `/map` thật vẫn cần các phép đo chỉ đọc phía trên.
-
-Máy chạy audit ngày 2026-10-29 có ROS Jazzy nhưng ROS graph cục bộ chỉ thấy
-`/parameter_events` và `/rosout`; chưa thấy publisher `/map` hoặc `/odom`.
-`backend/.env` có `ROS_MAP_ENABLED=true` và `ROSBRIDGE_URL`, nhưng cấu hình đó
-không chứng minh robot đang kết nối; cổng rosbridge loopback 9090 cũng chưa mở
-khi kiểm tra. Do đó chưa có số đo ROS thực cho lần tối ưu này. Các lệnh chỉ đọc
-cần chạy lại trong ROS domain của robot.
+Không có dữ liệu thật thì test báo lỗi/chưa kiểm chứng, không dùng fixture
+thay thế. Kiểm API đã đăng nhập theo [hướng dẫn test](../../docs/test/README.md).
+Test chỉ đọc không chứng minh robot thực thi SLAM, dừng, lưu map hoặc tới đích.

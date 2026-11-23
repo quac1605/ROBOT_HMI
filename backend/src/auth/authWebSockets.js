@@ -177,7 +177,7 @@ export function attachAuthWebSockets({
           open.set(ws, { sid, ip, connectionId, watcher, path });
           const payload = {
             version: 1, type: 'transport.hello', connectionId,
-            serverBootEpoch: lifecycle.authBootEpoch, controlProfile: 'mock',
+            serverBootEpoch: lifecycle.authBootEpoch, controlProfile: 'hardware',
             ...(ownerToken ? { ownerToken } : {}),
           };
           const hello = isAppChannel

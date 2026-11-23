@@ -1,6 +1,6 @@
 /**
  * [READ FLOW STEP 15] Máy trạng thái lease: một chủ thể giữ quyền lái hữu hạn.
- * Core đồng bộ, dùng chung cho mock frontend và authority backend; không mở
+ * Core đồng bộ cho authority backend; không mở
  * WebSocket, không tạo timer và không trực tiếp publish ROS Twist. Authority
  * inject guard/callback vận tốc, chạy tick và biến revocation thành event.
  *

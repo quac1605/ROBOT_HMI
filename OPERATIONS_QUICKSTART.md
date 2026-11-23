@@ -1,4 +1,4 @@
-# Chạy và kiểm tra ROBOT_HMI — cập nhật 13/11/2026
+# Chạy và kiểm tra ROBOT_HMI — cập nhật 23/11/2026
 
 Hướng dẫn này mô tả source hiện tại sau đợt rà soát 11–13/11. Cài hệ điều hành/ROS/PostgreSQL trên máy mới theo [hướng dẫn cài đặt](HUONG_DAN_CAI_DAT_MAY_TIN_MOI.md); camera/LAN chi tiết theo [hướng dẫn khởi động](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md). Không cần migration mới cho thay đổi chọn/xóa bản đồ. Giữ dữ liệu DB, `DATA_DIR`, file YAML/PGM/rtabmap.db và cấu hình riêng của máy khi chuyển máy.
 
@@ -22,20 +22,19 @@ npm ci --prefix frontend
 
 `.nvmrc` là `22.23.3`; số đo đợt này dùng npm `10.9.9`. Nếu chưa có nvm, xem mục cài Node trong hướng dẫn máy mới. Không chạy `npm ci` ở root: root không phải package/workspace. Giữ cấu trúc `backend`, `frontend`, `packages` vì dependency `file:` là symlink. `simplify-js` đã bỏ; các package khác giữ phiên bản khóa hiện tại. Xem [inventory](DEPENDENCY_AUDIT.md).
 
-Dev/build ở cả hai mode cần `docs/public/demo/front.mp4` và `rear.mp4`. Nếu thư mục chưa có assets, cài FFmpeg có `libx264`, rồi chạy `npm run assets:demo --prefix frontend`. Generator từ chối ghi đè; khi thiếu một phần, khôi phục bộ video đã bàn giao hoặc sao lưu phần còn lại trước khi tạo lại. Video này được dùng cả khi frontend remote và backend `CAMERA_MEDIA_MODE=demo`.
+## 2. Chỉ chạy với robot ROS 2
 
-## 2. Mock: một terminal, không cần DB/ROS
-
-```bash
-cd /home/vistar/projects/ROBOT_HMI/frontend
-VITE_ROBOT_CLIENT=mock npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
-```
-
-Mở `http://127.0.0.1:5173/login`, đăng nhập `admin` / `demo-only`. Đây là tài khoản mô phỏng trong browser. Navigation xem map mẫu, camera demo và điều khiển mock; Mapping tạo phiên/lịch sử mock. Reload có thể mất trạng thái mô phỏng.
+Frontend chỉ hỗ trợ `remote` (mặc định). Backend chỉ hỗ trợ
+`ROBOT_ADAPTER=ros`, `CAMERA_MEDIA_MODE=ros`, `ROS_MAP_ENABLED=true`.
+Không cần video demo và không có tài khoản demo. Dữ liệu thiếu/mất kết nối
+được hiển thị là chưa có; vận tốc đo bị thiếu là `null`, không phải zero.
+Vận tốc hiển thị lấy từ `/odom.twist.twist`, hết hạn sau 1500 ms; observation
+cho control cần mẫu nhận dưới 200 ms và header stamp ROS dương/tăng.
+Ô trống bản đồ (`0`) màu **#FFFFCC**, ô chưa biết (`-1`) vẫn **#B0BEC5**.
 
 ## 3. Remote: backend, ROS và frontend
 
-Tạo `backend/.env` từ `.env.example` nếu chưa có; không chép đè file đang dùng. Điền `DATABASE_URL`, `SESSION_SECRET`, `DATA_DIR` của môi trường bằng editor. Provision PostgreSQL, chạy migration hiện có `001`–`003` và tạo admin theo mục 3.3 của hướng dẫn khởi động. Tài khoản remote nằm trong bảng `users`, không dùng mật khẩu mock.
+Tạo `backend/.env` từ `.env.example` nếu chưa có; không chép đè file đang dùng. Điền `DATABASE_URL`, `SESSION_SECRET`, `DATA_DIR` của môi trường bằng editor. Provision PostgreSQL, chạy migration hiện có `001`–`003` và tạo admin theo mục 3.3 của hướng dẫn khởi động. Tài khoản remote nằm trong bảng `users`, không có mật khẩu mặc định.
 
 Các biến không bí mật cần đối chiếu:
 
@@ -44,15 +43,19 @@ NODE_ENV=development
 HOST=127.0.0.1
 PORT=3001
 APP_ORIGIN=http://127.0.0.1:5173
-ROBOT_ADAPTER=mock
-CAMERA_MEDIA_MODE=demo
+ROBOT_ADAPTER=ros
+CAMERA_MEDIA_MODE=ros
+CAMERA_WHEP_BASE_URL=https://127.0.0.1:8889
 ROSBRIDGE_URL=ws://127.0.0.1:9090
 ROS_MAP_ENABLED=true
 ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 MAP_CATALOG_ROOT=/home/vistar/ket_qua_g3/ban_do
 ```
 
-`ROBOT_ADAPTER=mock` mô tả adapter workflow legacy. Khi `ROSBRIDGE_URL` có giá trị, đường `/cmd_in`, `/map_name`, `/selected_map` vẫn phát lệnh thật. Kết nối/nối lại rosbridge tự gửi STOP. Các test của đợt này dùng fake ROS và không chạy các process sau trên robot.
+Backend nhận pose và vận tốc đo từ `/odom`, TF và cử chỉ qua rosbridge;
+`/map` được worker rclpy chuyển thành PNG. Camera nhận ROS qua MediaMTX/WHEP.
+Các lệnh vẫn đi qua `/cmd_in`, `/map_name`, `/selected_map`. Kết nối/nối lại
+rosbridge gửi STOP như giao thức hiện tại.
 
 | Process | Terminal/lệnh từ repo root | Trách nhiệm |
 | --- | --- | --- |
@@ -64,6 +67,17 @@ MAP_CATALOG_ROOT=/home/vistar/ket_qua_g3/ban_do
 Các terminal ROS phải có cùng `ROS_DOMAIN_ID`, RMW/DDS và overlay. Build message một lần bằng `source /opt/ros/jazzy/setup.bash`, `cd ros2_ws`, `colcon build --packages-select robot_hmi_msgs`, rồi source `install/setup.bash`. Không mở rosbridge riêng cho từng topic. Không cần chạy `occupancy_map_worker.py` bằng tay khi backend đã mở nó.
 
 Với camera thật, thêm publisher `/image_front`, `/image_rear`, gateway `python3 -u tools/ros-camera/ros_camera_gateway.py` trong môi trường ROS và MediaMTX `bash tools/ros-camera/run_mediamtx.sh`. Dùng HTTPS như [camera README](tools/ros-camera/README.md). `HMI_LAN_IP=<IPv4 thật của máy>` và `bash tools/run_hmi_lan.sh` thay thế cả terminal backend/frontend; không chạy hai backend cùng cổng. Script kiểm Node đúng `.nvmrc`. Đây là công cụ dev LAN. `vite preview` để kiểm build; triển khai lâu dài còn cần reverse proxy TLS, giám sát process, khởi động lại, logs/backup DB và cấu hình WHEP/ICE phù hợp.
+
+Camera cập nhật 18/11/2026 (phương án C + D): node nguồn ở
+`/home/vistar/projects/ros2_ws/src/camera` phát cả `/image_front`, `/image_rear`
+ở 640×360 BGR8, mặc định **15 FPS**. Gateway dùng **Intel VA-API H.264**
+15 FPS/700 kbit/s mỗi camera; không fallback sang encoder CPU. Máy hiện tại
+đã có runtime GStreamer riêng trong `tools/ros-camera/.local/h264-runtime`.
+Máy mới chạy `bash tools/ros-camera/install_h264_runtime.sh`, sau đó
+`python3 tools/ros-camera/hardware_h264.py` để kiểm tra GPU/plugin.
+Rebuild/restart node camera và restart đồng thời gateway/MediaMTX khi chuyển
+từ VP8. Test dữ liệu thật bằng `verify_camera_live.py` theo
+[camera README](tools/ros-camera/README.md).
 
 ## 4. Lưu và chọn bản đồ
 
@@ -103,7 +117,11 @@ Topic `/selected_map`, type `std_msgs/msg/String`. Chọn ứng viên rồi **X�
 
 **Đối chiếu source robot 13/11/2026:** `nghe_cmd_in.py` đã có subscriber `/selected_map`, nhận tên và tìm thư mục `ban_do/<tên>`. Cần chạy phiên bản node này và kiểm `/map`, `/odom`, TF thực tế. Tên gửi đi giữ nguyên theo UI; layout chuẩn `<tên>/map.yaml` khớp cách tìm thư mục của robot. YAML/PGM đủ cho danh sách nhưng localization RTAB-Map có thể cần `rtabmap.db`. HMI không tự sửa repo robot hoặc suy ra đã tải đúng DB từ hash map.
 
-SQL `maps/map_revisions/map_assets` và file trong `DATA_DIR` còn phục vụ snapshot lịch sử/route/mission/activation/recovery. Navigation remote lấy danh sách từ filesystem robot. Không xóa bảng SQL, database, tài khoản hoặc session; xem sơ đồ phụ thuộc trong [audit](CODEBASE_OPTIMIZATION_AUDIT.md).
+Các bảng SQL và tài sản lịch sử được giữ nguyên, nhưng catalog JSON cũ không
+được dùng làm nguồn bản đồ vận hành. Các API legacy lưu snapshot, kích hoạt
+map, preview tuyến và mô phỏng mission trả `501 ROS_OPERATION_NOT_SUPPORTED`.
+Chọn bản đồ robot và gửi vị trí/đích qua `/cmd_in` vẫn hoạt động; trạng thái
+hoàn thành cần contract phản hồi riêng từ robot.
 
 ### Xóa bản đồ khỏi thư mục
 
@@ -113,7 +131,10 @@ API `DELETE /api/navigation/maps` nhận JSON `{"mapId":"test/map.yaml"}`, yêu 
 
 Tài khoản backend cần quyền ghi/xóa trên mount. Nếu backend dùng bản sao đồng bộ thay vì mount trực tiếp, thao tác chỉ xóa bản sao đó; cần cấu hình đồng bộ chiều xóa để tác động thư mục trên robot. Không xóa dữ liệu SQL. Đường xóa dùng directory FD của Linux để tránh symlink đổi hướng. Các file được chuyển tạm vào `.hmi-delete-*` trước khi thu hồi; nếu filesystem lỗi giữa chừng, API báo lỗi và phần chưa thu hồi có thể còn ở thư mục ẩn này để quản trị viên kiểm tra. Không chỉnh/lưu đè bộ file trong lúc xóa; HMI không khóa được saver bên ngoài.
 
-Kiểm chứng chức năng xóa ngày 12/11/2026: backend `npm run test:unit` **82/82**, frontend `node --test test/*.mjs` **11/11**, Chromium `navigationRobotMapSelection.spec.js` **6/6**, lint và build remote đạt. Các ca xóa dùng thư mục tạm; browser dùng mock. Bao phủ Hủy không gửi DELETE, màu hai nút, lỗi quyền ghi, file/ảnh dùng chung, symlink, CSRF/session, rollback giữ bản lưu mới và bỏ hiển thị map đã xóa. Fixture browser đã bổ sung chờ trang Mapping mount trước khi đổi client giả hoặc hoàn tất phản hồi muộn, để kiểm đúng việc unmount Navigation; lượt chạy lại cả 6 ca đạt. Chưa thử xóa trên mount robot thật. Cần khởi động lại backend bằng source mới và tải lại frontend; không cần migration.
+Các kết quả kiểm thử xóa bằng fixture ngày 12/11/2026 trong
+[baseline](OPTIMIZATION_BASELINE.md) là lịch sử, không phải nghiệm thu nguồn
+robot hiện tại. Chưa thử xóa trên mount robot thật. Thay đổi camera/ROS-only
+không yêu cầu migration mới; giữ dữ liệu và schema đã có.
 
 ## 5. Log và xử lý lỗi
 
@@ -128,7 +149,7 @@ ros2 topic info /odom -v
 ros2 run tf2_ros tf2_echo map odom
 ```
 
-Các lệnh ROS trên chỉ quan sát, một số chờ dữ liệu cho tới Ctrl-C. Health live 200 chỉ xác nhận process; ready còn phụ thuộc dữ liệu. Xem stderr/stdout terminal backend (`requestId`, mã lỗi), frontend proxy, rosbridge và loader robot; không chép cookie/grant/SESSION_SECRET vào báo cáo.
+Các lệnh ROS trên chỉ quan sát, một số chờ dữ liệu cho tới Ctrl-C. Health live 200 chỉ xác nhận process; health ready hiện luôn 503 và chưa phản ánh readiness phần cứng. Xem stderr/stdout terminal backend (`requestId`, mã lỗi), frontend proxy, rosbridge và loader robot; không chép cookie/grant/SESSION_SECRET vào báo cáo.
 
 | Dấu hiệu | Kiểm tra |
 | --- | --- |
@@ -142,4 +163,50 @@ Các lệnh ROS trên chỉ quan sát, một số chờ dữ liệu cho tới Ct
 | Vite socket ended/NOT_FOUND | Backend process/port và code đang chạy; dùng requestId truy log API, không coi proxy log là nguyên nhân gốc. |
 | Camera không chạy | Descriptor/auth, TLS, WHEP POST/Location, UDP 8189, ROS Image metadata; đổi camera để xin grant mới. |
 
-Các phép cài npm/build/mock/test đã chạy trong [baseline](OPTIMIZATION_BASELINE.md). ROS thật, network mount, cấu hình máy mới và camera LAN chưa nghiệm thu trong đợt này.
+Báo cáo [baseline](OPTIMIZATION_BASELINE.md) là lịch sử. Kiểm hai camera thật
+và H.264 đã đạt theo [VALIDATION.md](tools/ros-camera/VALIDATION.md); chưa đo
+cùng SLAM, `/odom` và UI. Network mount và cấu hình máy mới cần nghiệm thu riêng.
+
+## 6. Kiểm tra bằng dữ liệu robot thật
+
+```bash
+npm run lint --prefix frontend
+npm run build --prefix frontend
+npm run test:ros-live --prefix backend
+```
+
+Bài test đọc `backend/.env` nếu có; biến môi trường đã đặt được ưu tiên.
+Cần rosbridge tại `ROSBRIDGE_URL`, topic `/odom` có timestamp tăng và
+`twist.twist`, topic `/map`, cùng ROS_DOMAIN_ID/RMW với worker rclpy.
+`ROS_LIVE_TIMEOUT_MS` mặc định 30000 ms. Test không khởi động runtime điều
+khiển, không publish dữ liệu mẫu và không gửi `/cmd_in`. Thiếu cấu hình hoặc
+không nhận dữ liệu là lỗi, không skip. Test xác minh trạng thái, mẫu vận tốc
+đo mới và PNG từ map thật, bao gồm vùng trống `#FFFFCC`.
+
+Các kết quả fixture/mock được ghi trước 18/11/2026 là lịch sử và không phải
+bằng chứng nghiệm thu cho phiên bản này. Khi triển khai cần khởi động lại
+backend và cập nhật build frontend. Test chỉ đọc không xác nhận việc robot
+thực thi lệnh lái, dừng, SLAM, lưu bản đồ hay hoàn thành đích.
+
+Kiểm tra API HMI đang chạy bằng phiên đăng nhập thật (không nhấn nút điều khiển):
+
+```bash
+HMI_LIVE_URL=https://10.1.10.32:5173 HMI_LIVE_STORAGE_STATE=/duong/dan/session.json npm run test:ros-live --prefix frontend
+# Thay URL và đường dẫn bằng HMI thật, phiên đăng nhập còn hiệu lực.
+```
+
+`session.json` là storage state của phiên đăng nhập Playwright thật. Giữ file
+này ngoài Git vì chứa cookie. Bài test không tự tạo server/robot giả và không
+bỏ qua kiểm tra khi thiếu URL hoặc phiên đăng nhập.
+
+Kiểm camera: giữ node nguồn chạy, dừng gateway/MediaMTX để trống UDP 5004/5006,
+rồi từ repo root và đúng ROS domain:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+python3 tools/ros-camera/verify_camera_live.py --seconds 15
+```
+
+Test tự chạy gateway, nhận ảnh/RTP thật và giải mã H.264 trên GPU; không phát
+lệnh ROS. Sau test mở lại MediaMTX và gateway. Test này chưa xác nhận video UI
+hoặc `/odom` dưới tải SLAM; xem [quy trình đầy đủ](tools/ros-camera/README.md).

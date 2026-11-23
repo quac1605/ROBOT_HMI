@@ -30,7 +30,7 @@ export const ControlContextSchema = z.discriminatedUnion('kind', [
 ]);
 
 // --- Acquire (nhận quyền lái) ---
-// Default chỉ để giữ client/fixture cũ. Mapping phải nêu đúng sessionId.
+// Context mặc định là manual. Mapping phải nêu đúng sessionId.
 export const AcquireControlRequestSchema = z.object({
     requestId: Id,
     context: ControlContextSchema.default({ kind: 'manual' }),
@@ -94,7 +94,7 @@ export const ControlHeartbeatSchema = z.object({
 }).strict();
 
 // --- Stop Confirmation (xác nhận robot đứng yên) ---
-// Discriminated union: mock dùng 'mock-source-observation', hardware dùng 'robot-measured'
+// Chỉ xác nhận từ vận tốc đo trong /odom của robot.
 const StopConfirmationBase = {
     requestId: Id,
     controlGeneration: PositiveCounter,
@@ -105,10 +105,6 @@ const StopConfirmationBase = {
 };
 
 export const StopConfirmationSchema = z.discriminatedUnion('evidenceKind', [
-    z.object({
-        ...StopConfirmationBase,
-        evidenceKind: z.literal('mock-source-observation'),
-    }).strict(),
     z.object({
         ...StopConfirmationBase,
         evidenceKind: z.literal('robot-measured'),

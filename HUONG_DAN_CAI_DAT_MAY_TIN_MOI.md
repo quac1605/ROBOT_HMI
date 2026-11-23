@@ -1,41 +1,53 @@
 # Cài ROBOT_HMI trên máy Ubuntu 24.04 mới gắn trên robot
 
-**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi đúng tên UI qua `/selected_map` và có nút xóa map; SQL lịch sử vẫn được giữ. Đợt này không thêm migration.
+> Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026: ROS 2 thật, camera nguồn 15 FPS và H.264 bằng GPU Intel
+> (C + D). Hướng dẫn chạy hằng ngày: [khởi động LAN](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md).
 
-**Khảo sát cài máy:** 03-11-2026; luồng vận hành cập nhật 13-11-2026. Tài liệu này dùng cho HMI web hiện tại, trạng thái ROS 2, bản đồ ROS và, khi có phần cứng, video hai camera. Adapter workflow vẫn là <code>ROBOT_ADAPTER=mock</code>, nhưng đường <code>/cmd_in</code>, <code>/map_name</code>, <code>/selected_map</code> phát lệnh thật nếu nối rosbridge. Kiểm chứng mock không xác nhận hoạt động trên robot. Mọi kiểm tra topic bên dưới là quan sát thụ động hoặc kiểm thử phần mềm, không bấm joystick, chọn goal, kích hoạt mission hay tự phát lệnh vận tốc. Khi backend nối lại rosbridge, source tự phát một gói <code>/cmd_in</code> mode <code>STOP</code> với vận tốc 0; người vận hành cần biết điều này trước khi nối vào ROS graph của robot.
+Backend chỉ chấp nhận <code>ROBOT_ADAPTER=ros</code>, <code>CAMERA_MEDIA_MODE=ros</code>,
+<code>ROS_MAP_ENABLED=true</code> và <code>ROSBRIDGE_URL</code> hợp lệ; frontend chỉ
+có <code>remote</code>. Không cần video mẫu, tài khoản demo hoặc nguồn mô phỏng.
+Pose và vận tốc đo lấy từ <code>/odom</code>; thiếu dữ liệu đo trả <code>null</code>.
+Các lệnh điều khiển trên UI gửi tới robot thật. Khi backend nối lại rosbridge,
+nó gửi <code>STOP</code>, joystick 0 và target rỗng. Các bài kiểm nguồn bên dưới
+chỉ đọc dữ liệu; không dùng chúng để suy ra robot đã thực thi một lệnh.
 
-**Trạng thái xác nhận:** checkout ROBOT_HMI dùng để khảo sát là <code>codex/combine-total</code> tại <code>8994721b12ee55604f5e194cc66dd8aee0cb326c</code>; local <code>origin/main</code> là <code>268693b</code>. **Ref triển khai chưa được chủ dự án xác nhận. Không chạy bước clone/checkout ROBOT_HMI cho đến khi điền ref đã chốt ở mục 1.** GPU NVIDIA Ampere và RAM 64 GB chưa cho biết CPU là <code>amd64</code> hay <code>arm64</code>. IP LAN, ROS domain/DDS, serial camera và các thiết bị cũng chưa xác nhận. Các lệnh cài có nhánh điều kiện theo kết quả kiểm tra trên máy mới; đừng lấy thông số của máy làm việc cũ.
+**Phần cứng đã kiểm chứng C + D:** Ubuntu 24.04 amd64, Intel Core Ultra 5 125U,
+driver iHD/i915, hai RealSense D435i. Xem [kết quả đo](tools/ros-camera/VALIDATION.md).
+Pipeline hiện dùng <code>vah264enc</code> của Intel, không tự chọn encoder NVIDIA,
+Jetson hoặc CPU. Trên máy mới phải kiểm GPU, kiến trúc, quyền render device,
+serial camera, ROS domain và IP thực tế; không lấy thông số máy cũ làm mặc định.
+Ghi lại SHA và các thay đổi local của cả ROBOT_HMI lẫn workspace camera khi bàn giao.
 
 ## 0. Thành phần và ranh giới cần biết
 
 Sơ đồ chạy trên **cùng một máy Ubuntu mới**, nếu máy này gắn hai RealSense:
 
 ~~~text
-/image_front, /image_rear -> camera gateway -> RTP 127.0.0.1:5004/5006
+/image_front, /image_rear (BGR8, 15 FPS) -> GPU H.264 -> RTP 127.0.0.1:5004/5006
                                             -> MediaMTX HTTPS :8889, ICE UDP :8189
-/odom, /cmd_vel, /gesture, /tf, /tf_static -> rosbridge 127.0.0.1:9090 -> backend
+/odom, /gesture, /tf, /tf_static -> rosbridge 127.0.0.1:9090 -> backend
 /map -> worker rclpy do backend mở trực tiếp
-backend -> /cmd_in qua rosbridge (custom robot_hmi_msgs; adapter vẫn là mock)
+backend -> /cmd_in qua rosbridge (custom robot_hmi_msgs; adapter ros)
 browser LAN -> Vite HTTPS <IP_LAN>:5173 -> API/WS backend 127.0.0.1:3001
                                           -> WHEP MediaMTX cùng IP:8889
 backend -> PostgreSQL 127.0.0.1:5432 + DATA_DIR
 ~~~
 
-Nếu hai topic ảnh đã được một máy khác trong cùng ROS domain publish đúng hợp đồng, máy HMI chỉ cần gateway và MediaMTX; không clone/chạy thêm camera node. Nếu muốn video demo thay vì camera thật, bỏ toàn bộ nhánh camera/MediaMTX/gateway và đặt <code>CAMERA_MEDIA_MODE=demo</code>. Repository human detection chỉ cần cho **ô cử chỉ live** trên Navigation từ <code>/gesture</code>; web, đăng nhập, bản đồ, ROS status và đường publish <code>/cmd_in</code> vẫn chạy khi không có nó. Route <code>/gesture</code> hiện redirect về <code>/navigation</code>, không có trang human detection độc lập đang vận hành.
+Nếu hai topic ảnh đã được một máy khác trong cùng ROS domain publish đúng hợp đồng, máy HMI chỉ cần gateway và MediaMTX; không clone/chạy thêm camera node. Hai topic vẫn phải nhận ảnh thật; thiếu camera sẽ báo chưa có nguồn. Repository human detection chỉ cần cho **ô cử chỉ live** trên Navigation từ <code>/gesture</code>; web, đăng nhập, bản đồ, ROS status và đường publish <code>/cmd_in</code> vẫn chạy khi không có nó. Route <code>/gesture</code> hiện redirect về <code>/navigation</code>, không có trang human detection độc lập đang vận hành.
 
 ### Bảng phụ thuộc theo thành phần
 
-Ubuntu 24.04 LTS là nền chung; ROS 2 dùng Jazzy. Python hệ thống của Ubuntu 24.04 là 3.12. Không có yêu cầu CUDA cho gateway hiện tại: nó dùng <code>vp8enc</code> bằng CPU. Dấu “—” nghĩa là thành phần không dùng runtime đó, không phải phiên bản chưa biết.
+Ubuntu 24.04 LTS là nền chung; ROS 2 dùng Jazzy. Python hệ thống của Ubuntu 24.04 là 3.12. Gateway cần GPU Intel và driver VA-API hỗ trợ H.264; không dùng CUDA. CPU vẫn xử lý ROS, copy ảnh và chuyển BGR sang NV12. Dấu “—” nghĩa là thành phần không dùng runtime đó, không phải phiên bản chưa biết.
 
 | Thành phần, chức năng | Repository/source | OS / ROS / Node / Python | Gói hệ thống tối thiểu | Dependency npm / Python / ROS |
 |---|---|---|---|---|
-| Contracts và control-domain: schema, logic mock | ROBOT_HMI <code>packages/contracts</code>, <code>packages/control-domain</code> | 24.04 / — / Node 22.23.3 / — | Git, Node/npm; build tools nếu npm native fallback | <code>zod</code>; control-domain dùng contracts; cài bằng lockfile riêng |
+| Contracts và control-domain: schema, logic điều khiển | ROBOT_HMI <code>packages/contracts</code>, <code>packages/control-domain</code> | 24.04 / — / Node 22.23.3 / — | Git, Node/npm; build tools nếu npm native fallback | <code>zod</code>; control-domain dùng contracts; cài bằng lockfile riêng |
 | Backend: đăng nhập, API, WS, trạng thái và lệnh HMI | ROBOT_HMI <code>backend</code> | 24.04 / bridge Jazzy / Node 22.23.3 / — | PostgreSQL server/client, OpenSSL | <code>express</code>, <code>pg</code>, <code>argon2</code>, <code>ws</code>, <code>yaml</code>, contracts/control-domain và các gói trong <code>backend/package-lock.json</code> |
-| Frontend: Navigation, Mapping, camera | ROBOT_HMI <code>frontend</code> | 24.04 / — / Node 22.23.3 / — | FFmpeg có encoder <code>libx264</code> nếu tạo demo MP4 | React 19, Vite 8, MUI, Playwright chỉ cho test, dependencies trong <code>frontend/package-lock.json</code> |
+| Frontend: Navigation, Mapping, camera | ROBOT_HMI <code>frontend</code> | 24.04 / — / Node 22.23.3 / — | Browser hỗ trợ WebRTC/H.264 | React 19, Vite 8, MUI, Playwright chỉ cho test, dependencies trong <code>frontend/package-lock.json</code> |
 | Kiểu message <code>CmdIn</code>, rosbridge | ROBOT_HMI <code>ros2_ws/src/robot_hmi_msgs</code>; rosbridge từ APT | 24.04 / Jazzy / — / Python 3.12 theo ROS | ROS apt source, colcon | <code>ament_cmake</code>, <code>rosidl_default_generators</code>, <code>geometry_msgs</code>, <code>ros-jazzy-rosbridge-suite</code> |
 | Worker bản đồ <code>/map</code> | ROBOT_HMI <code>backend/src/ros/occupancy_map_worker.py</code> | 24.04 / Jazzy / do backend mở / Python 3.12 | Không thêm ngoài ROS | <code>rclpy</code>, <code>nav_msgs</code>; mã hóa PNG bằng thư viện chuẩn Python |
 | Camera node hai RealSense, nếu máy mới trực tiếp gắn camera | [ros2_amr_UI](https://github.com/quac1605/ros2_amr_UI) package <code>camera</code> | 24.04 / Jazzy / — / — | <code>libopencv-dev</code>, RealSense SDK/dev, USB phù hợp | <code>rclcpp</code>, <code>sensor_msgs</code>, OpenCV, <code>librealsense2</code>; không cần <code>cv_bridge</code> cho source hiện tại |
-| Gateway ảnh ROS sang VP8/RTP, nếu video live | ROBOT_HMI <code>tools/ros-camera</code> | 24.04 / Jazzy / — / Python 3.12 | GStreamer tools/base/good | <code>rclpy</code>, <code>sensor_msgs</code>; plugin <code>rawvideoparse</code>, <code>videoconvert</code>, <code>vp8enc</code>, <code>rtpvp8pay</code> |
+| Gateway ảnh ROS sang H.264/RTP, nếu video live | ROBOT_HMI <code>tools/ros-camera</code> | 24.04 / Jazzy / — / Python 3.12 | GStreamer tools/base/good, Intel GPU + VA driver, runtime VA/H.264 | <code>rclpy</code>, <code>sensor_msgs</code>; <code>rawvideoparse</code>, <code>videoconvert</code>, <code>vah264enc</code>, <code>h264parse</code>, <code>rtph264pay</code> |
 | MediaMTX WHEP/WebRTC, nếu video live | ROBOT_HMI config; binary ngoài Git | 24.04 / — / — / — | MediaMTX **v1.21.2**, binary đúng CPU | Không có npm/Python; installer của project chỉ tải <code>linux_amd64</code> |
 | Cử chỉ live, **chỉ khi cần ô cử chỉ thật** | [human_detect](https://github.com/kietdeptrai3007/human_detect) package <code>human_detection</code> | 24.04 / Jazzy / — / Python 3.12, CPU path đã mô tả | <code>python3-venv</code>, <code>python3-numpy</code>; GPU không bắt buộc | Venv <code>--system-site-packages</code>; torch/torchvision CPU, ultralytics, mediapipe, OpenCV, lapx từ <code>requirements.txt</code>; ROS <code>rclpy</code>, <code>sensor_msgs</code>, <code>std_msgs</code>, <code>vision_msgs</code>…; ARM64 chưa kiểm wheel |
 | PostgreSQL: user, session, map/mission metadata | Ubuntu APT; schema ROBOT_HMI <code>backend/migrations</code> | 24.04 / — / — / — | <code>postgresql</code>, <code>postgresql-client</code> (Ubuntu 24.04 mặc định PG 16) | Migration phải chạy riêng, server không tự migrate |
@@ -44,19 +56,22 @@ Ubuntu 24.04 LTS là nền chung; ROS 2 dùng Jazzy. Python hệ thống của U
 
 | Thành phần | Thiết bị / nguồn | Cổng và phạm vi | Biến/cấu hình quan trọng | Không có sau clone |
 |---|---|---|---|---|
-| Backend + DB | Nguồn ROS qua rosbridge, DB, ổ lưu file | backend <code>127.0.0.1:3001/tcp</code>; DB <code>127.0.0.1:5432/tcp</code> | <code>DATABASE_URL</code>, <code>SESSION_SECRET</code>, <code>DATA_DIR</code>, <code>ROBOT_ADAPTER=mock</code>, <code>ROSBRIDGE_URL</code>, <code>ROS_MAP_ENABLED</code>, <code>ROS_MAP_SETUP</code>, <code>ROS_DOMAIN_ID</code> ở shell, <code>APP_ORIGIN</code>, <code>TRUST_LOOPBACK_PROXY</code> | <code>backend/.env</code>, database dump, <code>DATA_DIR</code> cùng assets bản đồ |
-| Frontend/Vite | Browser cùng máy hoặc máy LAN | HTTPS <code>&lt;IP_LAN&gt;:5173/tcp</code> | <code>HMI_LAN_IP</code>, <code>VITE_ROBOT_CLIENT=remote</code>; script LAN áp <code>HMI_BACKEND_URL</code> và TLS | <code>docs/public/demo/front.mp4</code>, <code>rear.mp4</code>, <code>manifest.json</code>; cert/key IP |
+| Backend + DB | Nguồn ROS qua rosbridge, DB, ổ lưu file | backend <code>127.0.0.1:3001/tcp</code>; DB <code>127.0.0.1:5432/tcp</code> | <code>DATABASE_URL</code>, <code>SESSION_SECRET</code>, <code>DATA_DIR</code>, <code>ROBOT_ADAPTER=ros</code>, <code>ROSBRIDGE_URL</code>, <code>ROS_MAP_ENABLED</code>, <code>ROS_MAP_SETUP</code>, <code>ROS_DOMAIN_ID</code> ở shell, <code>APP_ORIGIN</code>, <code>TRUST_LOOPBACK_PROXY</code> | <code>backend/.env</code>, database dump, <code>DATA_DIR</code> cùng assets bản đồ |
+| Frontend/Vite | Browser cùng máy hoặc máy LAN | HTTPS <code>&lt;IP_LAN&gt;:5173/tcp</code> | <code>HMI_LAN_IP</code>, <code>VITE_ROBOT_CLIENT=remote</code>; script LAN áp <code>HMI_BACKEND_URL</code> và TLS | Dependencies npm; cert/key IP |
 | rosbridge + custom msg | ROS graph/DDS của robot | WebSocket <code>127.0.0.1:9090/tcp</code>; DDS theo mạng robot, chưa biết cổng | <code>ROS_DOMAIN_ID</code>, RMW/DDS phải khớp robot; source overlay <code>robot_hmi_msgs</code> | Không có secret; cần build/install workspace |
 | Worker map | Publisher <code>/map</code> kiểu <code>nav_msgs/msg/OccupancyGrid</code> | ROS DDS; không mở TCP riêng | Thừa hưởng <code>ROS_DOMAIN_ID</code> từ backend; tự source <code>ROS_MAP_SETUP</code> | Nguồn SLAM/map live và bản đồ lưu cũ |
-| Camera node | 2 RealSense, cáp USB, serial đã xác nhận | ROS DDS, topic <code>/image_front</code>, <code>/image_rear</code> | <code>camera_params.yaml</code>: serial, frame ID, 640×360, BGR8, QoS Best Effort | Camera vật lý; **ba sửa đổi local chưa commit** trong repository camera |
-| Gateway + MediaMTX | Hai Image ROS đúng metadata | RTP <code>127.0.0.1:5004/5006/udp</code>; MediaMTX HTTPS <code>&lt;IP_LAN&gt;:8889/tcp</code>, ICE <code>&lt;IP_LAN&gt;:8189/udp</code>; auth callback về 3001 loopback | <code>CAMERA_MEDIA_MODE=ros</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>HMI_LAN_IP</code>, <code>mediamtx.yml</code> | <code>tools/ros-camera/.bin/mediamtx</code>, <code>.local/lan-&lt;IP&gt;.crt/.key</code> |
+| Camera node | 2 RealSense, cáp USB, serial đã xác nhận | ROS DDS, topic <code>/image_front</code>, <code>/image_rear</code> | <code>camera_params.yaml</code>: serial, frame ID, 640×360, BGR8, 15 FPS, QoS Best Effort | Camera vật lý; source camera đã sửa FPS và xử lý mất frame ở workspace riêng |
+| Gateway + MediaMTX | Hai Image ROS đúng metadata | RTP <code>127.0.0.1:5004/5006/udp</code>; MediaMTX HTTPS <code>&lt;IP_LAN&gt;:8889/tcp</code>, ICE <code>&lt;IP_LAN&gt;:8189/udp</code>; auth callback về 3001 loopback | <code>CAMERA_MEDIA_MODE=ros</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>HMI_LAN_IP</code>, <code>mediamtx.yml</code> | <code>tools/ros-camera/.bin/mediamtx</code>, <code>tools/ros-camera/.local/lan-&lt;IP&gt;.crt/.key</code>, <code>tools/ros-camera/.local/h264-runtime</code> |
 | Human gesture (tùy chọn) | <code>/image_front</code>, các model suy luận | <code>/gesture</code> kiểu <code>std_msgs/msg/Int32</code>; không có TCP riêng | <code>enable_cmd_vel: false</code> phải giữ; <code>ROS_DOMAIN_ID</code>, venv và overlay human | Venv; **model runtime có trong Git**; dataset/video train không có Git và không cần để chạy gesture |
 
 Source chính cho bảng: <code>backend/src/config.js</code>, <code>backend/config/ros_status.yaml</code>, <code>backend/src/runtime.js</code>, <code>frontend/vite.config.js</code>, <code>tools/run_hmi_lan.sh</code>, <code>tools/ros-camera/*</code>, các <code>package.json</code>, <code>package-lock.json</code>, <code>package.xml</code> và <code>requirements.txt</code> của các repository. Tài liệu kế hoạch cũ mô tả “production” hoặc điều khiển thật không thay đổi giới hạn của source hiện tại.
 
 ## 1. Kiểm tra máy mới, GitHub và chốt mã triển khai
 
-Chạy trên **máy mới**, bằng tài khoản Linux sẽ chạy HMI. Kết quả kỳ vọng: Ubuntu Noble 24.04, <code>amd64/x86_64</code> hoặc <code>arm64/aarch64</code>, RAM gần 64 GB; ghi lại kernel/Jetson, địa chỉ IP LAN thực tế. NVIDIA Ampere chỉ là GPU. Nếu CPU ngoài hai kiến trúc này, dừng quy trình vì Node/ROS/MediaMTX chưa đánh giá.
+Chạy trên **máy mới**, bằng tài khoản Linux sẽ chạy HMI. Ghi Ubuntu/CPU/kernel,
+RAM và IP thực tế. Nhánh camera H.264 trong hướng dẫn đã kiểm trên Ubuntu 24.04
+amd64 với Intel GPU; phần HMI/ROS có thể dùng kiến trúc khác nhưng không đồng
+nghĩa đường camera đã được hỗ trợ hoặc nghiệm thu.
 
 ~~~bash
 cat /etc/os-release
@@ -64,7 +79,7 @@ dpkg --print-architecture
 uname -m
 uname -r
 free -h
-nvidia-smi || true
+ls -l /dev/dri/ 2>/dev/null || true
 if test -f /etc/nv_tegra_release; then
   cat /etc/nv_tegra_release
   dpkg-query -W nvidia-jetpack 2>/dev/null || true
@@ -77,7 +92,9 @@ else
 fi
 ~~~
 
-Nếu <code>nvidia-smi</code> chưa có, ghi nhận trạng thái driver; gateway VP8 hiện không dùng GPU. Trên Jetson, ghi thêm L4T/JetPack từ khối kiểm trên trước khi chọn đường RealSense.
+Có <code>/dev/dri/renderD*</code> chưa đủ chứng minh mã hóa được. Chạy preflight
+VA/H.264 ở mục 2 bằng chính tài khoản sẽ chạy gateway. NVIDIA/Jetson cần pipeline
+phần cứng riêng và kiểm chứng riêng; không tiếp tục với kỳ vọng fallback CPU.
 
 Ghi các giá trị đã xác nhận vào biên bản bàn giao: <code>HMI_REF</code> (nhánh/commit ROBOT_HMI), <code>HMI_LAN_IP</code> là IPv4 riêng đã gán cho máy, <code>ROS_DOMAIN_ID</code>, RMW/DDS của robot, serial và vị trí trước/sau của camera. <code>tools/run_hmi_lan.sh</code> chỉ nhận IPv4 RFC1918 đã gán; default <code>10.1.10.32</code> là của máy cũ, **luôn** đặt <code>HMI_LAN_IP</code> tường minh.
 
@@ -104,7 +121,9 @@ git ls-remote git@github.com:quac1605/ROBOT_HMI.git HEAD
 
 Nếu chưa có quyền SSH, tạo khóa cá nhân **trên máy mới** theo quy trình của tổ chức và thêm public key vào tài khoản/deploy key GitHub. Không chép private key vào hướng dẫn hoặc repository. Có thể dùng HTTPS nếu repository và chính sách tổ chức cho phép.
 
-**Bước clone/checkout ROBOT_HMI đang chờ xác nhận ref.** Không dùng <code>main</code> chỉ vì nó là default, cũng không tự chọn <code>codex/combine-total</code> chỉ vì máy khảo sát đang checkout nhánh đó. Sau khi ref được xác nhận, người bảo trì phải điền lệnh clone + checkout ref cố định, rồi kiểm <code>git rev-parse HEAD</code> khớp commit đã chốt. Kiểm tiếp:
+**Bàn giao đúng source triển khai.** Dùng nhánh/SHA đã chọn cho đợt triển khai và
+bàn giao cả patch local nếu thay đổi chưa có trên Git remote. Clone mặc định
+không bảo đảm có bản ROS-only/C + D. Sau checkout, ghi lại và kiểm:
 
 ~~~bash
 cd "$HOME/ROBOT_HMI"
@@ -118,7 +137,13 @@ if command -v git-lfs >/dev/null 2>&1; then git lfs ls-files; fi
 
 Ở checkout đã khảo sát, không có submodule, <code>.gitmodules</code> hoặc <code>.gitattributes</code>/LFS. Không cần <code>git submodule update</code> hay tải model qua LFS cho các commit đã xem; vẫn chạy kiểm tra trên ref triển khai vì ref khác có thể khác.
 
-**Chỉ nếu cần tự chạy hai camera RealSense trên máy mới:** clone [ros2_amr_UI](https://github.com/quac1605/ros2_amr_UI) thành <code>$HOME/ros2_amr_UI</code>, ghi SHA sau clone và đối chiếu với bản đã khảo sát <code>10afe8af89dc04cba55c27b705621c8336934b1c</code>. Repository camera local hiện có thay đổi **chưa commit** ở <code>src/camera/include/intel_camera_node.hpp</code>, <code>src/camera/src/camera_handler.cpp</code>, <code>src/camera/src/intel_camera_node.cpp</code>; chúng thêm phát hiện mất frame 3 giây và retry từng camera. **Clone từ GitHub không chứa các sửa đổi này.** Muốn hành vi đó phải review/commit/push hoặc bàn giao patch hợp lệ, rồi kiểm <code>git diff --check</code> và build lại; không suy đoán rằng GitHub đã có.
+**Chỉ nếu cần tự chạy hai camera RealSense trên máy mới:** dùng repository
+[ros2_amr_UI](https://github.com/quac1605/ros2_amr_UI) tại <code>$HOME/ros2_amr_UI</code>.
+Workspace đã sửa trên máy hiện tại là <code>/home/vistar/projects/ros2_ws</code>.
+Cần bàn giao thay đổi ở <code>camera_params.yaml</code>, mặc định FPS trong C++/header,
+và xử lý timeout/retry camera đang có. Cả YAML và mặc định C++ phải là 15 FPS;
+profile capture RealSense dùng cùng giá trị. Clone remote đơn thuần có thể chưa
+có các sửa đổi local. Kiểm diff và build bản được bàn giao trước khi chạy.
 
 **Chỉ nếu cần ô cử chỉ live:** clone [human_detect](https://github.com/kietdeptrai3007/human_detect) thành <code>$HOME/human_detect</code>; source khảo sát ở <code>main</code>, commit <code>d1e851da6ec97052571c8c04c81d850e8b08faa6</code>. Repository này chứa cả package camera khác; chỉ build <code>human_detection</code> nếu đã dùng repository camera riêng. Kiểm <code>git rev-parse HEAD</code>, submodule/LFS tương tự. Model runtime (<code>best.pt</code>, <code>ddnet_gesture.pt</code>, <code>pose_landmarker_lite.task</code>) đã track trong Git. Dataset, video train, <code>runs/</code> bị ignore và không cần cho suy luận.
 
@@ -133,12 +158,12 @@ printf '%s\n' "$VERSION_CODENAME"
 locale
 ~~~
 
-**Kiểm trước khi cài gói dùng chung.** Vòng lặp in tên từng gói đã cài; không coi <code>apt-cache policy</code> có candidate là đã cài. Ví dụ trên máy đã đủ: <code>OK: python3 đã cài</code>, <code>OK: postgresql đã cài</code>, <code>OK: ffmpeg đã cài</code> (các gói khác cũng có dòng <code>OK</code>). Nếu có <code>CHUA_CAI</code>, cài gói cần cho thành phần đã chọn bằng khối bên dưới. <code>ffmpeg</code> chỉ cần để **tạo** video demo nếu bộ asset chưa được bàn giao; PostgreSQL phục vụ backend. GStreamer chỉ cần ở nhánh video ROS. Nếu APT không có candidate trên kiến trúc máy, ghi lại <code>apt-cache policy &lt;tên-gói&gt;</code> và xử lý trước khi tiếp tục.
+**Kiểm trước khi cài gói dùng chung.** Vòng lặp in tên từng gói đã cài; không coi <code>apt-cache policy</code> có candidate là đã cài. Ví dụ trên máy đã đủ: <code>OK: python3 đã cài</code>, <code>OK: postgresql đã cài</code> (các gói khác cũng có dòng <code>OK</code>). Nếu có <code>CHUA_CAI</code>, cài gói cần cho thành phần đã chọn bằng khối bên dưới. Không cần FFmpeg hoặc demo assets; PostgreSQL phục vụ backend. GStreamer chỉ cần ở nhánh video ROS. Nếu APT không có candidate trên kiến trúc máy, ghi lại <code>apt-cache policy &lt;tên-gói&gt;</code> và xử lý trước khi tiếp tục.
 
 ~~~bash
 for pkg in software-properties-common gnupg build-essential cmake pkg-config usbutils \
   python3 python3-venv python3-pip python3-dev openssl \
-  postgresql postgresql-client ffmpeg file; do
+  postgresql postgresql-client file; do
   if dpkg -s "$pkg" 2>/dev/null | grep -qx 'Status: install ok installed'; then
     printf 'OK: %s đã cài\n' "$pkg"
   else
@@ -146,19 +171,12 @@ for pkg in software-properties-common gnupg build-essential cmake pkg-config usb
   fi
 done
 if command -v python3 >/dev/null 2>&1; then python3 --version; fi
-if command -v ffmpeg >/dev/null 2>&1; then
-  if ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw libx264; then
-    echo 'OK: FFmpeg có encoder libx264'
-  else
-    echo 'THIEU: FFmpeg libx264'
-  fi
-fi
 if command -v pg_isready >/dev/null 2>&1; then
   pg_isready -h 127.0.0.1 || true
 fi
 ~~~
 
-Ví dụ console khi gói đã cài và dịch vụ chạy: <code>OK: FFmpeg có encoder libx264</code> và <code>127.0.0.1:5432 - accepting connections</code>. PostgreSQL có thể đã **cài nhưng chưa chạy**, khi đó <code>pg_isready</code> báo <code>no response</code>; vẫn cần <code>systemctl enable --now</code>. Phiên bản APT xem bằng <code>dpkg-query -W postgresql python3 ffmpeg</code>.
+Ví dụ console khi gói đã cài và dịch vụ chạy: <code>127.0.0.1:5432 - accepting connections</code>. PostgreSQL có thể đã **cài nhưng chưa chạy**, khi đó <code>pg_isready</code> báo <code>no response</code>; vẫn cần <code>systemctl enable --now</code>. Phiên bản APT xem bằng <code>dpkg-query -W postgresql python3</code>.
 
 ~~~bash
 sudo apt update
@@ -169,14 +187,7 @@ sudo systemctl enable --now postgresql
 pg_isready -h 127.0.0.1
 ~~~
 
-Kỳ vọng <code>pg_isready</code> báo accepting connections. Phép kiểm DB này chưa kiểm tài khoản/mật khẩu. Nếu cần **tạo mới** bộ video demo và <code>ffmpeg</code> đang báo <code>CHUA_CAI</code>, cài riêng rồi xác nhận encoder <code>libx264</code>; nếu đã bàn giao đủ bộ asset, có thể bỏ bước cài FFmpeg:
-
-~~~bash
-sudo apt install -y ffmpeg
-ffmpeg -hide_banner -encoders | grep -w libx264
-~~~
-
-Kỳ vọng FFmpeg in dòng encoder <code>libx264</code>, không chỉ <code>libx264rgb</code>.
+Kỳ vọng <code>pg_isready</code> báo accepting connections. Phép kiểm này chưa xác nhận tài khoản/mật khẩu DB.
 
 Cài **ROS 2 Jazzy cho Ubuntu Noble**, theo [hướng dẫn APT chính thức](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), có binary cho [amd64 và arm64](https://repo.test.ros2.org/en/jazzy/Installation/Ubuntu-Install-Debs.html). **Kiểm trước khi cài:** mỗi package ROS/colcon cần có dòng <code>OK</code>, và phải nạp được Jazzy, tìm được <code>rosbridge_server</code>. Dòng <code>CHUA_CAI</code> chỉ gói thiếu. <code>ros2-apt-source</code> là gói cấu hình APT, khác với runtime Jazzy.
 
@@ -272,47 +283,35 @@ npm --version
 
 Kỳ vọng Node <code>v22.23.3</code>. Nếu nvm không tải được binary cho kiến trúc vừa kiểm, dừng và kiểm Node archive chính thức, không dùng Node phiên bản ngẫu nhiên.
 
-### Camera thật: RealSense và MediaMTX theo CPU
+### Camera thật: nguồn 15 FPS và H.264 trên GPU Intel
 
-Bỏ toàn bộ mục này nếu dùng video demo. Nếu publisher ảnh đã chạy ở máy ROS khác, bỏ riêng phần cài RealSense/OpenCV và build camera node trên máy HMI; **vẫn cần MediaMTX và gateway** ở máy HMI để hiển thị video live. **Kiểm trước khi cài GStreamer**: cần đủ ba gói APT và bốn plugin thực thi. Ví dụ console khi đủ là bốn dòng <code>OK: GStreamer plugin ...</code> cùng ba dòng <code>OK: ... đã cài</code>; thiếu một plugin thì <code>CHUA_CAI</code> hoặc <code>THIEU</code> sẽ chỉ ra chỗ cần xử lý.
+Nếu publisher ảnh đã chạy ở máy khác cùng ROS domain, bỏ phần SDK/build node
+nguồn tại máy HMI; vẫn cần Intel GPU, gateway và MediaMTX để hiển thị video.
+Nguồn phải giữ <code>/image_front</code>/<code>/image_rear</code> BGR8 640×360 và
+đặt capture 15 FPS. Không chuyển topic ROS sang H.264; nén ở gateway riêng.
 
-~~~bash
-for pkg in gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good; do
-  if dpkg -s "$pkg" 2>/dev/null | grep -qx 'Status: install ok installed'; then
-    printf 'OK: %s đã cài\n' "$pkg"
-  else
-    printf 'CHUA_CAI: %s\n' "$pkg"
-  fi
-done
-for plugin in rawvideoparse videoconvert vp8enc rtpvp8pay; do
-  if command -v gst-inspect-1.0 >/dev/null 2>&1 &&
-     gst-inspect-1.0 "$plugin" >/dev/null 2>&1; then
-    printf 'OK: GStreamer plugin %s\n' "$plugin"
-  else
-    printf 'THIEU: GStreamer plugin %s\n' "$plugin"
-  fi
-done
-~~~
-
-Ví dụ đầu ra khi đủ bốn plugin:
-
-~~~text
-OK: GStreamer plugin rawvideoparse
-OK: GStreamer plugin videoconvert
-OK: GStreamer plugin vp8enc
-OK: GStreamer plugin rtpvp8pay
-~~~
-
-Nếu đã đủ thì bỏ qua lệnh cài, vẫn kiểm lại sau nâng cấp hệ thống. Nếu thiếu:
+Kiểm GStreamer cơ bản; chỉ cài các gói còn thiếu:
 
 ~~~bash
 sudo apt install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-for plugin in rawvideoparse videoconvert vp8enc rtpvp8pay; do
-  gst-inspect-1.0 "$plugin" >/dev/null || exit 1
-done
+cd "$HOME/ROBOT_HMI"
+bash tools/ros-camera/install_h264_runtime.sh
+python3 tools/ros-camera/hardware_h264.py
 ~~~
 
-Kỳ vọng cả bốn plugin đều tìm thấy. Package camera hiện dùng <code>librealsense2</code> và OpenCV, hai RealSense serial trong YAML là của máy cũ. Khi máy HMI trực tiếp gắn camera, **kiểm trước khi cài OpenCV/ROS C++**:
+Installer hỗ trợ Ubuntu 24.04 amd64, tải gói từ APT và giải nén vào
+<code>tools/ros-camera/.local/h264-runtime</code> không cần sudo. Gateway tự dùng
+runtime này cho tiến trình GStreamer con, không đổi thư viện ROS/hệ thống.
+Driver Intel phải có sẵn và tài khoản phải đọc/ghi được render device;
+installer không cài driver, đổi quyền GPU hoặc thay runtime đã tồn tại.
+Runtime không đi cùng Git; cài lại trên máy mới. Sau nâng cấp OS/GStreamer,
+kiểm tương thích plugin bằng preflight và camera thật.
+
+Kỳ vọng preflight báo GPU/plugin H.264 sẵn sàng. Thiếu GPU/plugin hoặc encoder
+chết sẽ làm gateway báo lỗi; không fallback CPU. Preflight chưa chạy ảnh,
+nghiệm thu thật dùng <code>verify_camera_live.py</code> ở mục 6.
+
+Package camera hiện dùng <code>librealsense2</code> và OpenCV, hai RealSense serial trong YAML là của máy cũ. Khi máy HMI trực tiếp gắn camera, **kiểm trước khi cài OpenCV/ROS C++**:
 
 ~~~bash
 dpkg --print-architecture
@@ -449,16 +448,8 @@ npm ci --include=dev --prefix frontend
 
 Kỳ vọng bốn lệnh exit 0. <code>npm ci</code> có thể biên dịch <code>argon2</code> native trên kiến trúc này; nếu fail, lưu log npm, kiểm <code>node -v</code>, <code>g++</code>, Python và kiến trúc, không sửa lockfile tùy tiện.
 
-**Video demo bắt buộc ngay cả khi <code>CAMERA_MEDIA_MODE=ros</code>.** <code>frontend/tooling/demoAssetsPlugin.mjs</code> yêu cầu hai MP4 lúc Vite start/build. Clone GitHub không có <code>docs/public/demo/</code> vì <code>docs/*</code> bị ignore. Nếu có bộ <code>front.mp4</code>, <code>rear.mp4</code>, <code>manifest.json</code> hợp lệ từ máy cũ, bàn giao qua kênh được phép và kiểm hash. Nếu cả bộ chưa có, tạo video **tổng hợp, không chứa hình thật**:
-
-~~~bash
-cd "$HOME/ROBOT_HMI/frontend"
-ffmpeg -hide_banner -encoders | grep -w libx264
-npm run assets:demo
-ls -lh ../docs/public/demo/front.mp4 ../docs/public/demo/rear.mp4 ../docs/public/demo/manifest.json
-~~~
-
-Script cố ý từ chối ghi đè nếu chỉ có một phần bộ file; khi đó khôi phục đầy đủ từ bản bàn giao hoặc xử lý thủ công sau khi sao lưu. Không coi video demo là kiểm tra camera vật lý.
+Frontend chỉ dùng <code>remote</code>; dev/build không yêu cầu MP4, manifest
+demo hoặc script tạo ảnh. Khi không có ROS, UI báo thiếu dữ liệu thật.
 
 **Kiểm trước khi build custom ROS message**; khi đã có overlay đúng từ chính workspace HMI, console in <code>OK: robot_hmi_msgs/CmdIn đã build</code>. Nếu báo <code>CHUA_BUILD</code> hoặc ref/source message đã đổi, chạy khối build bên dưới:
 
@@ -510,12 +501,13 @@ fi
 ~~~bash
 cd "$HOME/ros2_amr_UI"
 source /opt/ros/jazzy/setup.bash
-colcon build --packages-select camera --symlink-install
+colcon build --packages-select camera --symlink-install --executor sequential \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ros2 pkg prefix camera
 ~~~
 
-Kỳ vọng prefix trong <code>$HOME/ros2_amr_UI/install</code>. Source camera publish <code>/image_front</code>/<code>/image_rear</code> kiểu <code>sensor_msgs/msg/Image</code>, BGR8 640×360, <code>step=1920</code>, frame ID <code>camera_front_link</code>/<code>camera_rear_link</code>; gateway từ chối ảnh lệch hợp đồng. Code có fallback chọn camera khác khi serial không khớp, vì vậy phải xem ảnh thực tế để xác nhận trước/sau.
+Kỳ vọng prefix trong <code>$HOME/ros2_amr_UI/install</code>. Source camera publish <code>/image_front</code>/<code>/image_rear</code> kiểu <code>sensor_msgs/msg/Image</code>, BGR8 640×360 **15 FPS**, <code>step=1920</code>, frame ID <code>camera_front_link</code>/<code>camera_rear_link</code>; gateway từ chối ảnh lệch hợp đồng. Code có fallback chọn camera khác khi serial không khớp, vì vậy phải xem ảnh thực tế để xác nhận trước/sau.
 
 **Nếu cần gesture live và CPU AMD64:** chỉ cài package human sau khi ROS/camera đã sẵn sàng. Script của repo tạo venv **trong root human_detect**, không ở <code>~/gesture_venv</code> như một README cũ. Pin CPU torch và package Python trong <code>requirements.txt</code>; nó đã thử trên laptop Python 3.12, chưa chứng minh trên robot. Với ARM64/Jetson, kiểm wheel torch/mediapipe/lapx tương thích trước, chưa coi bước này đã kiểm chứng.
 
@@ -679,8 +671,8 @@ PORT=3001
 APP_ORIGIN=https://<IP_LAN_DA_XAC_NHAN>:5173
 DATABASE_URL=postgresql://<USER>:<MAT_KHAU_DA_URL_ENCODE>@127.0.0.1:5432/<DB>
 SESSION_SECRET=<TAO_CUC_BO_KHONG_CHIA_SE>
-ROBOT_ADAPTER=mock
-CAMERA_MEDIA_MODE=demo  # đổi thành ros chỉ khi video live sẵn sàng
+ROBOT_ADAPTER=ros
+CAMERA_MEDIA_MODE=ros
 CAMERA_WHEP_BASE_URL=https://<IP_LAN_DA_XAC_NHAN>:5173
 DATA_DIR=<DUONG_DAN_TUYET_DOI_TU_REALPATH>
 TRUST_LOOPBACK_PROXY=true
@@ -690,7 +682,7 @@ ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 MAP_CATALOG_ROOT=/home/vistar/ket_qua_g3/ban_do
 ~~~
 
-Các dòng trên là **mẫu khóa**, không copy nguyên placeholder vào <code>.env</code>. <code>APP_ORIGIN</code> phải đúng origin, không thêm <code>/login</code> hay dấu <code>/</code> cuối. <code>run_hmi_lan.sh</code> override <code>HOST</code>, <code>PORT</code>, <code>APP_ORIGIN</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>TRUST_LOOPBACK_PROXY</code> từ <code>HMI_LAN_IP</code>; vẫn ghi <code>.env</code> nhất quán để lệnh migration/kiểm config không mơ hồ. <code>ROSBRIDGE_URL</code> để trống thì không subscribe ROS hay publish <code>/cmd_in</code>/<code>/selected_map</code>; <code>ROS_MAP_ENABLED=false</code> thì không đọc <code>/map</code> live. <code>MAP_CATALOG_ROOT</code> là cây bản đồ backend đọc được; nếu chạy backend trên máy khác, mount/sync cây bản đồ của robot tới đây. Từ 13/11/2026, <code>/selected_map</code> gửi đúng tên hiển thị trên UI, ví dụ <code>{"data":"Phòng_B2"}</code>; <code>ROBOT_MAP_ROOT</code> không còn dùng. Node robot tự tìm thư mục bản đồ theo tên. <code>ROS_DOMAIN_ID</code> đặt ở shell của các tiến trình, không có trong <code>.env.example</code> hiện tại.
+Các dòng trên là **mẫu khóa**, không copy nguyên placeholder vào <code>.env</code>. <code>APP_ORIGIN</code> phải đúng origin, không thêm <code>/login</code> hay dấu <code>/</code> cuối. <code>run_hmi_lan.sh</code> override <code>HOST</code>, <code>PORT</code>, <code>APP_ORIGIN</code>, <code>CAMERA_WHEP_BASE_URL</code>, <code>TRUST_LOOPBACK_PROXY</code> từ <code>HMI_LAN_IP</code>; vẫn ghi <code>.env</code> nhất quán để lệnh migration/kiểm config không mơ hồ. <code>ROSBRIDGE_URL</code> bắt buộc; không đặt <code>ROS_MAP_ENABLED=false</code> hoặc chọn adapter/media mode khác ROS vì config sẽ bị từ chối. <code>MAP_CATALOG_ROOT</code> là cây bản đồ backend đọc được; nếu chạy backend trên máy khác, mount/sync cây bản đồ của robot tới đây. Từ 13/11/2026, <code>/selected_map</code> gửi đúng tên hiển thị trên UI, ví dụ <code>{"data":"Phòng_B2"}</code>; <code>ROBOT_MAP_ROOT</code> không còn dùng. Node robot tự tìm thư mục bản đồ theo tên. <code>ROS_DOMAIN_ID</code> đặt ở shell của các tiến trình, không có trong <code>.env.example</code> hiện tại.
 
 ~~~bash
 cd "$HOME/ROBOT_HMI"
@@ -729,7 +721,7 @@ Kỳ vọng SAN chứa chính <code>IP Address:&lt;HMI_LAN_IP&gt;</code>. LAN br
 
 ## 5. Khởi động đồng thời, đúng một instance mỗi vai trò
 
-Điền <code>ROS_DOMAIN_ID</code> đúng robot cho **mọi terminal ROS** và terminal web/backend; cùng RMW/DDS nếu hệ robot có cấu hình riêng. Nếu chưa xác nhận domain/mạng, chỉ kiểm web demo và test đơn vị; không kết luận tích hợp ROS đã đạt. Các lệnh dưới đây là tiến trình foreground trong terminal riêng, log hiển thị tại terminal đó. PostgreSQL được systemd quản lý; xem <code>journalctl -u postgresql</code> khi cần. Hiện **không đề xuất tự khởi động HMI sau reboot**: script LAN chạy Vite dev server, chưa có bộ service giám sát đủ camera/bridge/gateway và ref/hardware còn chưa xác nhận. Sau reboot, mở lại các terminal theo thứ tự này.
+Điền <code>ROS_DOMAIN_ID</code> đúng robot cho **mọi terminal ROS** và terminal web/backend; cùng RMW/DDS nếu hệ robot có cấu hình riêng. Nếu chưa xác nhận domain/mạng, chỉ kiểm lint/build; không kết luận tích hợp ROS đã đạt. Các lệnh dưới đây là tiến trình foreground trong terminal riêng, log hiển thị tại terminal đó. PostgreSQL được systemd quản lý; xem <code>journalctl -u postgresql</code> khi cần. Hiện **không đề xuất tự khởi động HMI sau reboot**: script LAN chạy Vite dev server, chưa có bộ service giám sát đủ camera/bridge/gateway và ref/hardware còn chưa xác nhận. Sau reboot, mở lại các terminal theo thứ tự này.
 
 Trước khi mở thêm camera/bridge/media, kiểm tiến trình và cổng để tránh trùng node hoặc <code>EADDRINUSE</code>:
 
@@ -825,7 +817,7 @@ cd "$HOME/ROBOT_HMI"
 python3 -u tools/ros-camera/ros_camera_gateway.py
 ~~~
 
-Gateway log số frame theo từng camera khoảng mỗi 10 giây. Video live cần Terminal C hoặc publisher ngoài máy, A, M, V đồng thời; web + ROS status cần R và A; map live cần nguồn <code>/map</code> trên ROS graph. Ở mode demo, chỉ cần R và A cùng PostgreSQL, cộng các nguồn ROS muốn hiển thị. Không chạy đồng thời hai camera node cho cùng serial, hai rosbridge trên 9090, hai MediaMTX trên 8889/8189 hay hai gateway gửi cùng RTP ports.
+Gateway log số frame theo từng camera khoảng mỗi 10 giây. Video live cần Terminal C hoặc publisher ngoài máy, A, M, V đồng thời; web + ROS status cần R và A; map live cần nguồn <code>/map</code> trên ROS graph. Không chạy đồng thời hai camera node cho cùng serial, hai rosbridge trên 9090, hai MediaMTX trên 8889/8189 hay hai gateway gửi cùng RTP ports.
 
 ## 6. Checklist kiểm chứng sau cài
 
@@ -846,19 +838,19 @@ export HMI_LAN_IP
 | Kiểm tra / lệnh quan sát | Kết quả mong đợi |
 |---|---|
 | Chạy lại các khối <code>Kiểm trước khi cài</code> ở mục 1–3 cho những thành phần đã chọn | Các gói/thư viện cần dùng đều in <code>OK</code>; không còn <code>CHUA_CAI</code>, <code>THIEU</code> hoặc <code>CHUA_BUILD</code> trong thành phần đó |
-| <code>cat /etc/os-release; dpkg --print-architecture; uname -r; free -h</code> | Noble 24.04, CPU đã xác nhận, kernel được ghi nhận, ~64 GB RAM |
+| <code>cat /etc/os-release; dpkg --print-architecture; uname -r; free -h</code> | Noble 24.04, CPU đã xác nhận, kernel và RAM được ghi nhận; camera cần Intel GPU tương thích |
 | <code>git -C "$HOME/ROBOT_HMI" rev-parse HEAD</code>, <code>git -C "$HOME/ROBOT_HMI" status --short</code>, submodule/LFS | SHA khớp ref đã duyệt; không thiếu checkout cần thiết |
 | <code>node -v; npm -v; python3 --version</code>, <code>source /opt/ros/jazzy/setup.bash; echo "$ROS_DISTRO"</code> | Node v22.23.3, Python 3.12, ROS Jazzy |
 | <code>ros2 interface show robot_hmi_msgs/msg/CmdIn</code> sau source overlay | Interface có đủ field; rosbridge nhận type |
 | <code>pg_isready -h 127.0.0.1</code> và <code>psql -h 127.0.0.1 -U robot_hmi -d robot_hmi -W -c 'SELECT 1'</code> | Server nhận kết nối **và** role/DB/password đúng |
 | <code>curl -fsS http://127.0.0.1:3001/api/health/live</code> | HTTP 200 JSON <code>{"status":"ok","live":true}</code> |
 | <code>curl --cacert "tools/ros-camera/.local/lan-$HMI_LAN_IP.crt" "https://$HMI_LAN_IP:5173/api/health/live"</code> | HTTPS proxy cũng 200, cert khớp IP |
-| Backend unit, frontend unit/lint/build và Python worker test bên dưới | Các suite exit 0; build ra <code>frontend/dist</code> |
-| <code>ros2 topic info -v /odom</code>, <code>/cmd_vel</code>, <code>/tf</code>, <code>/tf_static</code> | Kiểu message/QoS đúng; rosbridge subscriber hiện diện; <code>/odom</code> có message mới |
+| Lint/build frontend và test ROS thật bên dưới | Kiểm mã nguồn đạt và nhận được nguồn robot; build ra <code>frontend/dist</code> |
+| <code>ros2 topic info -v /odom</code>, <code>/tf</code>, <code>/tf_static</code> | Kiểu message/QoS đúng; rosbridge subscriber hiện diện; <code>/odom</code> có message mới |
 | <code>ros2 topic info -v /map</code> | Có publisher <code>nav_msgs/msg/OccupancyGrid</code>, worker map là subscriber; UI Navigation/Mapping hiển thị map live khi nguồn có dữ liệu |
 | <code>ros2 topic info -v /cmd_in</code> | Có publisher rosbridge với kiểu <code>robot_hmi_msgs/msg/CmdIn</code>. Để kiểm payload, mở <code>ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn --once</code> **trước lần backend nối bridge đầu tiên trong domain thử nghiệm cách ly**; chỉ chấp nhận STOP, target rỗng, joystick 0 |
 | <code>ros2 topic info -v /image_front</code>, <code>/image_rear</code> và hai lệnh echo ảnh bên dưới (nếu camera) | Mỗi topic đúng một publisher ảnh từ nguồn đã chọn; nhận frame mới có <code>bgr8</code>, 640×360, <code>step=1920</code>, frame ID đúng. Xem video để xác nhận trước/sau không đảo |
-| <code>gst-inspect-1.0 vp8enc</code>, <code>tools/ros-camera/.bin/mediamtx --version</code> (nếu live) | Plugin có, MediaMTX v1.21.2 đúng CPU |
+| <code>python3 tools/ros-camera/hardware_h264.py</code>, <code>tools/ros-camera/.bin/mediamtx --version</code> (nếu live) | GPU/plugin sẵn sàng, MediaMTX v1.21.2 đúng CPU; hai stream online H264 |
 | Browser **máy khác cùng LAN** vào <code>https://&lt;IP_LAN&gt;:5173/login</code> | Trust đúng cert, đăng nhập tài khoản HMI, Navigation/Mapping mở được, bản đồ và hai video chuyển động; WebRTC dùng UDP 8189 |
 | <code>ros2 topic info -v /gesture</code> (nếu gesture) | <code>std_msgs/msg/Int32</code> từ một gesture node; ô cử chỉ không báo mất tín hiệu khi node/camera hoạt động |
 
@@ -871,22 +863,49 @@ ros2 topic echo /image_rear sensor_msgs/msg/Image --once --timeout 5 --no-arr --
 
 Nếu timeout, kiểm camera/USB/DDS trước khi kết luận gateway lỗi. Frame mới không chứng minh trước/sau đúng thiết bị; xem cả hai ảnh/video thực tế.
 
-Các test phần mềm không cần robot:
+Kiểm mã nguồn không cần robot:
 
 ~~~bash
 cd "$HOME/ROBOT_HMI"
 . "$HOME/.nvm/nvm.sh"
 nvm use
-npm run test:unit --prefix backend
-cd frontend
-node --test test/*.mjs
-npm run lint -- --max-warnings=0
-VITE_ROBOT_CLIENT=remote npm run build
-cd ..
-PYTHONDONTWRITEBYTECODE=1 python3 backend/test/test_occupancy_map_worker.py
+npm run lint --prefix frontend -- --max-warnings=0
+npm run build --prefix frontend
 ~~~
 
-Test live <code>backend/test/rosStatus.live.test.mjs</code> tạo topic thử trong namespace riêng, nhưng có publish ROS; chỉ chạy trong ROS domain thử nghiệm cách ly nếu cần. <code>/api/health/ready</code> **hiện luôn 503** do <code>backend/src/server.js</code> hardcode <code>isReady: () => false</code>; không dùng endpoint đó làm tiêu chí nghiệm thu thành công. <code>/api/health/live</code> chỉ chứng minh tiến trình HTTP sống, không chứng minh camera/ROS/DB workflow đạt; đối chiếu đủ các mục khác.
+Kiểm tích hợp với ROS graph thật, cùng domain/RMW với robot và rosbridge đang chạy:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live --prefix backend
+~~~
+
+Test chỉ subscribe <code>/odom</code>, TF, <code>/gesture</code>, <code>/map</code>;
+không publish dữ liệu/lệnh và không mở full backend runtime. Cần nguồn
+<code>/odom</code> và <code>/map</code> thật để đạt. Kiểm API đã đăng nhập theo
+[hướng dẫn test](docs/test/README.md). Vận tốc lấy từ <code>/odom.twist.twist</code>,
+header stamp dương/tăng. Vận tốc hiển thị hết hạn sau 1500 ms hoặc mất kết nối
+thì trả <code>null</code>; observation control cần mẫu nhận dưới 200 ms.
+Ô trống bản đồ màu <code>#FFFFCC</code>; ô chưa biết màu <code>#B0BEC5</code>.
+
+Để kiểm camera, giữ node nguồn chạy nhưng **dừng gateway và MediaMTX** để
+trống UDP 5004/5006. Từ repo HMI, cùng ROS domain:
+
+~~~bash
+source /opt/ros/jazzy/setup.bash
+python3 tools/ros-camera/verify_camera_live.py --seconds 15
+~~~
+
+Test tự chạy gateway, đo ROS/RTP 15 FPS ±20%, kiểm H.264 SPS/PPS/IDR và giải mã
+bằng GPU; không tạo ảnh giả. Sau test mở lại MediaMTX/gateway và kiểm hai camera
+trên browser LAN. Khi nâng cấp từ VP8, phải restart cả gateway, MediaMTX và kết
+nối WebRTC; build/restart node camera để 15 FPS có hiệu lực ở nguồn.
+
+<code>/api/health/ready</code> hiện luôn 503 do <code>isReady: () => false</code>
+trong server; dùng checklist thực tế thay cho endpoint này. Health live chỉ
+chứng minh HTTP sống. Dừng Mapping gửi STOP và đóng phiên HMI, không xác nhận
+robot đã lưu map; API finish/grid SQL/route/mission legacy chưa hỗ trợ ROS trả
+<code>501 ROS_OPERATION_NOT_SUPPORTED</code>. Dùng YAML/PGM thật trong catalog.
 
 ## 7. Lỗi thường gặp và cách khoanh vùng
 
@@ -894,30 +913,42 @@ Test live <code>backend/test/rosStatus.live.test.mjs</code> tạo topic thử tr
 |---|---|---|
 | Clone ra nhánh <code>main</code> nhưng giao diện/ROS khác source khảo sát | <code>git branch --show-current; git rev-parse HEAD; git remote -v</code> | Dừng; dùng ref đã được chủ dự án xác nhận, không trộn hướng dẫn của hai nhánh |
 | <code>npm ci</code> tại root báo thiếu package.json hoặc lỗi native <code>argon2</code> | <code>node -v; npm -v; ls backend/package-lock.json; g++ --version</code> | Chạy bốn <code>npm ci --prefix</code> đúng thứ tự; nvm Node 22.23.3, build tools đúng CPU |
-| Vite báo thiếu <code>docs/public/demo/front.mp4</code> dù dùng camera ROS | <code>ls -l docs/public/demo/; ffmpeg -encoders | grep -w libx264</code> | Bàn giao đủ bộ demo hoặc tạo bằng <code>npm run assets:demo</code>; plugin hiện yêu cầu cả dev/build |
+| Vite vẫn yêu cầu MP4 hoặc UI hiện demo | Kiểm checkout, tiến trình Node/Vite và URL browser | Source/server cũ; triển khai bản ROS-only rồi restart và tải lại trang, không tạo demo assets |
 | Backend không mở, <code>MIGRATION_FAILED</code>, đăng nhập không được | <code>pg_isready</code>; <code>psql -h 127.0.0.1 -U robot_hmi -d robot_hmi -W -c 'SELECT 1'</code>; xem log backend | Kiểm URL/role/DB, chạy migration đúng target và provision admin; không in password vào log/chụp màn hình |
 | HTTP 200 live nhưng <code>/ready</code> 503 | <code>curl -i http://127.0.0.1:3001/api/health/ready</code> | Đây là hành vi source hiện tại; dùng checklist ROS/DB/UI thay cho readiness |
 | Login trả <code>ORIGIN_FORBIDDEN</code>, cookie không giữ | Xem origin trình duyệt, <code>APP_ORIGIN</code>, cert SAN, <code>HMI_LAN_IP</code> | Vào đúng <code>https://&lt;IP&gt;:5173</code>, <code>APP_ORIGIN</code> exact, <code>TRUST_LOOPBACK_PROXY=true</code> qua script |
-| Không thấy <code>/odom</code>/<code>/map</code>, rosConnected false | <code>echo "$ROS_DOMAIN_ID"; ros2 topic list -t; ros2 topic info -v /odom; ss -lntp | grep 9090</code> | Khớp domain/RMW/DDS/mạng robot; mở rosbridge trên loopback; <code>/map</code> cần publisher riêng và <code>ROS_MAP_ENABLED=true</code> |
+| Không thấy <code>/odom</code>/<code>/map</code>, rosConnected false | <code>echo "$ROS_DOMAIN_ID"; ros2 topic list -t; ros2 topic info -v /odom; ss -lntp \| grep 9090</code> | Khớp domain/RMW/DDS/mạng robot; mở rosbridge trên loopback; <code>/map</code> cần publisher riêng và <code>ROS_MAP_ENABLED=true</code> |
 | rosbridge không advertise <code>/cmd_in</code> | <code>ros2 interface show robot_hmi_msgs/msg/CmdIn; ros2 topic info -v /cmd_in</code> | Build <code>robot_hmi_msgs</code>, source Jazzy rồi <code>ROBOT_HMI/ros2_ws/install/setup.bash</code> trước khi launch bridge |
 | Camera có topic nhưng video đen/gateway reject | <code>ros2 topic info -v /image_front</code>; xem log gateway và <code>rs-enumerate-devices</code> | Đúng một camera node; sửa serial, USB/SDK, kiểm ảnh <code>bgr8</code>/640×360/<code>step=1920</code>/frame ID; clone GitHub camera thiếu bản sửa no-frame local |
-| WHEP 401 hoặc video không phát từ máy LAN | Log MediaMTX/backend; <code>ss -lntup | grep -E ':(5173|8889|8189)\b'</code>; kiểm SAN cert, UDP 8189 | Đăng nhập web trước để nhận grant; đúng một MediaMTX, backend auth callback 3001, proxy/cert cùng IP; mở UDP 8189 từ LAN |
+| Thiếu <code>vah264enc</code>/<code>h264parse</code> hoặc không truy cập GPU | <code>python3 tools/ros-camera/hardware_h264.py</code> | Kiểm runtime local, Intel driver và quyền render device của tài khoản chạy; không có fallback CPU |
+| MediaMTX còn báo VP8 hoặc không giải mã được | Log gateway và <code>mediamtx.yml</code> | Restart đồng thời gateway/MediaMTX bằng bản H.264, rồi tải lại browser |
+| Nguồn camera vẫn 30 FPS | <code>ros2 param get /intel_camera_node fps</code>; kiểm launch/overlay đang dùng | Bàn giao source 15 FPS, build và restart đúng node; tên node có thể có namespace |
+| WHEP 401 hoặc video không phát từ máy LAN | Log MediaMTX/backend; <code>ss -lntup \| grep -E ':(5173\|8889\|8189)\b'</code>; kiểm SAN cert, UDP 8189 | Đăng nhập web trước để nhận grant; đúng một MediaMTX, backend auth callback 3001, proxy/cert cùng IP; mở UDP 8189 từ LAN |
 | <code>Exec format error</code> MediaMTX trên ARM64 | <code>uname -m; file tools/ros-camera/.bin/mediamtx</code> | Đã dùng nhầm binary AMD64; dừng video live, kiểm release ARM64 + SHA256 chính thức + chạy thử trên máy mới |
 | Ô gesture báo “Mất tín hiệu” | <code>ros2 topic info -v /gesture; ros2 topic hz /gesture</code> | Chỉ cài/run human_detection nếu cần; kiểm <code>/image_front</code>, venv, model; giữ <code>enable_cmd_vel=false</code> |
-| <code>EADDRINUSE</code> hoặc camera bị chiếm | <code>pgrep -af 'intel_camera_node|mediamtx|rosbridge_websocket|ros_camera_gateway'; ss -lntup</code> | Dừng instance trùng sau khi xác định PID/chủ sở hữu; không mở thêm node chỉ vì ROS CLI đang ở sai domain |
+| <code>EADDRINUSE</code> hoặc camera bị chiếm | <code>pgrep -af 'intel_camera_node\|mediamtx\|rosbridge_websocket\|ros_camera_gateway'; ss -lntup</code> | Dừng instance trùng sau khi xác định PID/chủ sở hữu; không mở thêm node chỉ vì ROS CLI đang ở sai domain |
 
-## 8. Việc còn chặn và vấn đề code/script nên sửa
+## 8. Phạm vi bàn giao và nghiệm thu còn lại
 
-1. **Ref triển khai ROBOT_HMI chưa được xác nhận.** <code>codex/combine-total</code> và <code>main</code> khác SHA; chốt nhánh hoặc SHA với chủ dự án trước khi điền lệnh clone/checkout. Các kết luận source trong tài liệu này áp cho <code>8994721…</code>.
-2. **Camera repo có sửa đổi local chưa commit.** Ba file nêu ở mục 1 thêm timeout/retry từng camera; GitHub clone không bảo đảm tính năng này. Review và commit/push hoặc bàn giao patch có kiểm hash, sau đó test trên hai RealSense thật. File <code>src/camera/src/intel_camera_node.cpp</code> hiện còn có nhánh bắt exception rồi thoát code 0; nếu sau này làm systemd service, <code>Restart=on-failure</code> không restart trường hợp đó.
-3. **MediaMTX ARM64:** <code>tools/ros-camera/install_mediamtx.sh</code> hardcode <code>linux_amd64</code>. Sửa script chọn arch với checksum pin riêng, thêm kiểm build/stream trên ARM64 trước khi coi video live đạt. Chưa biết máy mới là AMD64 hay ARM64.
-4. **RealSense trên máy mới chưa xác định.** <code>ros2_amr_UI/src/camera/config/camera_params.yaml</code> đang chứa serial cũ và code có fallback chọn sai camera; cần kiểm USB, serial, vị trí, SDK, kernel/JetPack. Jetson hai camera chưa được xác nhận tương thích.
-5. **Vite phụ thuộc demo assets ở mọi mode.** <code>frontend/tooling/demoAssetsPlugin.mjs:61-75</code> buộc MP4 cả khi <code>VITE_ROBOT_CLIENT=remote</code>/<code>CAMERA_MEDIA_MODE=ros</code>; cần bàn giao/tạo bộ file hoặc sửa plugin để mode ROS không phụ thuộc video demo.
-6. **Readiness chưa phản ánh hệ thống.** <code>backend/src/server.js:35-39</code> hardcode 503. Cần kiểm nguồn robot/ROS/map/camera/DB thật rồi mới triển khai readiness có ý nghĩa; hiện chỉ dùng live + checklist.
-7. **Gateway chưa tự hồi phục đầy đủ khi encoder chết.** <code>tools/ros-camera/ros_camera_gateway.py</code> có thể giữ node còn sống khi child GStreamer dừng; cần supervise/restart encoder và kiểm frame counter/stream. <code>tools/run_hmi_lan.sh</code> chạy Vite dev server, mặc định IP máy cũ và có thể dùng system Node sai nếu đã ở PATH; cần script/service cấu hình tường minh trước khi tự khởi động sau reboot.
-8. **Human detection trên ARM64/robot thật chưa được kiểm.** <code>human_detect/.../requirements.txt</code> pin wheel CPU; <code>setup_venv.sh</code> có thể fail trên ARM64. Chỉ cần giải quyết khi muốn gesture live. Model runtime có trong Git, dataset train không phải blocker runtime.
-9. **ROS mạng và dữ liệu chưa được cung cấp:** IP LAN/subnet, <code>ROS_DOMAIN_ID</code>, RMW/DDS, nguồn <code>/map</code>/<code>/odom</code>/<code>/cmd_vel</code>/TF, hai camera, database cũ và <code>DATA_DIR</code>. Cần điền biên bản bàn giao và chạy checklist trên chính máy mới. Không có test nào trên máy hiện tại bảo đảm “không còn lỗi” trên robot.
+- Bàn giao đúng SHA/patch của HMI và workspace camera riêng. Runtime H.264,
+  MediaMTX binary, TLS key, <code>.env</code>, database và bản đồ nằm ngoài Git.
+- Pipeline đã kiểm trên Intel GPU/Ubuntu 24.04 amd64. Installer MediaMTX và
+  runtime local chưa hỗ trợ ARM64; NVIDIA/Jetson cần triển khai encoder khác.
+- Nguồn hai RealSense đã kiểm ở 640×360 BGR8/15 FPS. Trên máy mới phải xác
+  nhận serial, trước/sau, USB, profile và driver bằng ảnh thực tế.
+- Gateway hiện thoát báo lỗi khi encoder chết; chưa có bộ service tự khởi
+  động/giám sát toàn stack sau reboot. Chạy foreground theo mục 5 để xem log.
+- Readiness và ACK robot/lưu map/mission chưa hoàn thiện. Không dùng health
+  live, gửi STOP thành công hoặc timer làm bằng chứng robot đã hoàn thành.
+- Human detection là nhánh riêng, cần đo tải khi dùng; giữ
+  <code>enable_cmd_vel=false</code> cho cấu hình chỉ hiển thị cử chỉ.
 
-**Mức kiểm chứng của tài liệu:** Đã đọc source/manifests/locks/scripts/tài liệu và so nhánh local; backend unit 36/36, frontend unit 5/5, lint và build remote, Python map worker 3/3 đạt trên máy khảo sát (Ubuntu 24.04 x86_64). Các khối kiểm chỉ đọc đã thử trên máy khảo sát: ROS, Node/npm, GStreamer và MediaMTX báo <code>OK</code>; <code>ffmpeg</code> hiện báo <code>CHUA_CAI</code>, PostgreSQL đã cài nhưng <code>pg_isready</code> báo <code>no response</code>, RealSense SDK ở <code>/usr/local</code> dù gói APT báo chưa cài. Những kết quả đó chỉ minh họa cách đọc console, không phải nghiệm thu máy robot mới. Chưa chạy cài đặt trên máy robot mới; chưa thử RealSense, WebRTC LAN, ROS graph robot, human detection trên kiến trúc máy mới. Những bước đó phải nghiệm thu bằng checklist mục 6 trước khi sử dụng.
+**Kết quả đã có:** build camera Release và kiểm hai camera thật, H.264/RTP,
+giải mã GPU đạt; mẫu CPU ngắn và cấu hình máy nằm trong
+[VALIDATION.md](tools/ros-camera/VALIDATION.md). Chưa đo cùng SLAM, <code>/odom</code>
+và browser; chưa có baseline VP8 cùng điều kiện để tính phần trăm CPU tiết kiệm.
+Trên robot cần đo thêm tần số/độ trễ <code>/odom</code> tại motion planner,
+CPU từng tiến trình và video trên UI khi toàn bộ stack hoạt động.
+Các kết quả mock/fixture trước 18/11/2026 chỉ là lịch sử.
 
 Nguồn tham chiếu cập nhật: [ROS Jazzy Ubuntu deb](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), [Node 22.23.3 binaries](https://nodejs.org/en/download/archive/v22.23.3), [RealSense Linux](https://github.com/realsenseai/librealsense/blob/master/doc/distribution_linux.md), [RealSense Jetson](https://github.com/realsenseai/librealsense/blob/master/doc/installation_jetson.md), [MediaMTX v1.21.2](https://github.com/bluenviron/mediamtx/releases/tag/v1.21.2).

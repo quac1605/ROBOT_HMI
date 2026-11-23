@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read two ROS Image topics and publish bounded VP8/RTP streams on loopback.
+"""Read two ROS Image topics and publish Intel hardware H.264/RTP on loopback.
 
 This process never publishes a ROS topic or touches the robot motion adapter.
 The MediaMTX RTP receiver must be running on UDP ports 5004 and 5006.
@@ -8,7 +8,7 @@ The MediaMTX RTP receiver must be running on UDP ports 5004 and 5006.
 ## @file ros_camera_gateway.py
 # @brief [READ FLOW STEP 4] Cầu nối ảnh ROS 2 sang kênh video của trình duyệt.
 # sensor_msgs/msg/Image là ảnh thô, chưa phải video mà thẻ <video> có thể phát.
-# Mỗi camera có một tiến trình GStreamer mã hóa VP8 và đóng gói RTP; MediaMTX
+# Mỗi camera có một tiến trình GStreamer mã hóa H.264 trên GPU và đóng gói RTP; MediaMTX
 # nhận RTP nội bộ rồi thực hiện WHEP/WebRTC với từng người xem. Backend HMI
 # kiểm tra quyền xem ở luồng signaling riêng, không xử lý từng pixel tại đây.
 # Chỉ đọc topic: file này không cấp quyền lái và không publish /cmd_vel.
@@ -23,54 +23,48 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
 
+from hardware_h264 import WIDTH, HEIGHT, FPS, check_hardware, encoder_command, encoder_environment
 
 CAMERAS = {
     "front": ("/image_front", "camera_front_link", 5004),
     "rear": ("/image_rear", "camera_rear_link", 5006),
 }
-WIDTH, HEIGHT, FPS = 640, 360, 15
 # Đây là tuổi từ lúc gateway NHẬN ảnh vào slot, không phải tuổi ảnh từ cảm biến.
 # msg.header.stamp chưa được đối chiếu: tên hằng không chứng minh độ trễ đầu-cuối.
 MAX_SOURCE_AGE_S = 1.0
 
 
 ## @brief Quản lý một encoder và một slot ảnh chờ cho đúng một camera.
-# Một slot giúp ưu tiên hình hiện tại khi nguồn 30 FPS nhanh hơn đầu ra 15 FPS;
+# Một slot giúp ưu tiên hình hiện tại khi nguồn hoặc encoder bị lệch nhịp;
 # nó không biến pipe/GStreamer/mạng thành một hệ thống không có bộ đệm.
 class CameraOutput:
-    ## @brief Khởi chạy encoder VP8/RTP và worker gửi ảnh qua stdin.
+    ## @brief Khởi chạy encoder H.264 VA-API/RTP và worker gửi ảnh qua stdin.
     # @param name Nhãn front/rear để đặt tên thread và ghi lỗi.
     # @param port Cổng UDP loopback mà MediaMTX đang nhận RTP camera tương ứng.
     # @return Constructor không trả giá trị; tài nguyên được giữ trên self.
     # @throws OSError Nếu không chạy được gst-launch; lỗi tạo thread có thể lan ra.
-    def __init__(self, name, port):
+    def __init__(self, name, port, encoder_env):
         self.name = name
         self.lock = threading.Lock()
         self.latest = None  # Only one pending image; new frames replace old frames.
         self.running = True
         self.sent = 0
+        self.error = None
         # A separate process avoids mixing the ROS DDS and GStreamer native
         # libraries in one Python interpreter (which crashes on this host).
-        # rawvideoparse phải biết hình học/stride cố định vì stdin chỉ có byte,
-        # không kèm header ROS. videoconvert đổi BGR sang I420 cho bộ mã hóa.
-        # deadline=1 là chế độ realtime của vp8enc: ưu tiên thời gian xử lý;
-        # KHÔNG có nghĩa toàn hệ thống cam kết truyền một frame trong 1 ms.
-        # target-bitrate là mục tiêu encoder, không phải trần tổng băng thông
-        # WebRTC. keyframe tối đa mỗi 15 frame giúp người xem mới sớm giải mã.
-        # do-timestamp lấy thời gian pipeline, không giữ timestamp cảm biến.
-        # UDP chỉ gửi tới MediaMTX cùng máy; IP LAN/ICE cấu hình tại MediaMTX.
-        self.encoder = subprocess.Popen([
-            "gst-launch-1.0", "-q", "fdsrc", "fd=0", "do-timestamp=true",
-            "!", "rawvideoparse", "format=bgr", f"width={WIDTH}",
-            f"height={HEIGHT}", f"framerate={FPS}/1",
-            "!", "videoconvert", "!", "video/x-raw,format=I420",
-            "!", "vp8enc", "deadline=1", "target-bitrate=700000",
-            f"keyframe-max-dist={FPS}", "!", "rtpvp8pay", "pt=96",
-            "!", "udpsink", "host=127.0.0.1", f"port={port}",
-            "sync=false", "async=false",
-        ], stdin=subprocess.PIPE)
+        # CPU chuyển BGR -> NV12; vah264enc thực hiện mã hóa trên Intel GPU.
+        # Không có encoder CPU dự phòng. Timestamp RTP là giờ pipeline, không
+        # phải bằng chứng tuổi ảnh cảm biến. UDP chỉ gửi đến loopback MediaMTX.
+        self.encoder = subprocess.Popen(encoder_command(port), stdin=subprocess.PIPE,
+                                        env=encoder_env)
         self.worker = threading.Thread(target=self._send_loop, name=f"camera-{name}", daemon=True)
-        self.worker.start()
+        try:
+            self.worker.start()
+        except Exception:
+            self.encoder.terminate()
+            self.encoder.wait(timeout=2)
+            self.encoder.stdin.close()
+            raise
 
     ## @brief Thay ảnh đang chờ bằng ảnh vừa nhận, không xếp hàng lịch sử.
     # @param pixels bytes BGR8 đã được kiểm tra kích thước ở callback ROS.
@@ -104,6 +98,7 @@ class CameraOutput:
                     self.sent += 1
                 except (BrokenPipeError, OSError) as error:
                     if self.running:
+                        self.error = str(error)
                         print(f"{self.name}: encoder stopped: {error}", flush=True)
                     self.running = False
                     break
@@ -115,19 +110,19 @@ class CameraOutput:
     # Lỗi OS khác từ thao tác quản lý process có thể lan ra caller.
     def close(self):
         self.running = False
-        # terminate trước join để đầu đọc stdin đóng và write đang block có
-        # cơ hội thoát; join timeout không phải bảo đảm thread đã kết thúc.
-        self.encoder.terminate()
-        self.worker.join(timeout=2)
-        try:
-            self.encoder.stdin.close()
-        except (BrokenPipeError, OSError):
-            pass
+        # Đóng đầu đọc trước khi join/close pipe để giải phóng write đang block.
+        if self.encoder.poll() is None:
+            self.encoder.terminate()
         try:
             self.encoder.wait(timeout=2)
         except subprocess.TimeoutExpired:
             self.encoder.kill()
             self.encoder.wait()
+        self.worker.join(timeout=2)
+        try:
+            self.encoder.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
 
 
 ## @brief Node ROS 2 chỉ subscribe hai nguồn camera đã định danh rõ ràng.
@@ -136,9 +131,19 @@ class CameraGateway(Node):
     # @return Constructor không trả giá trị.
     # @throws Lỗi ROS/GStreamer khi khởi tạo có thể lan ra; không tự phục hồi
     # encoder đã chết. Cấu hình frame/topic phải khớp driver ở READ FLOW STEP 3.
-    def __init__(self):
+    def __init__(self, encoder_env):
         super().__init__("hmi_camera_gateway")
-        self.outputs = {name: CameraOutput(name, port) for name, (_, _, port) in CAMERAS.items()}
+        self.outputs = {}
+        try:
+            for name, (_, _, port) in CAMERAS.items():
+                self.outputs[name] = CameraOutput(name, port, encoder_env)
+            self._subscribe_cameras()
+        except Exception:
+            self.close()
+            self.destroy_node()
+            raise
+
+    def _subscribe_cameras(self):
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                          durability=DurabilityPolicy.VOLATILE)
         # BEST_EFFORT ưu tiên frame mới thay vì chờ truyền lại ảnh đã lỗi thời;
@@ -169,8 +174,20 @@ class CameraGateway(Node):
                 # đúng vị trí nếu driver tự fallback sang serial khác.
                 self.outputs[camera].offer(bytes(msg.data))
             self.camera_subscriptions.append(self.create_subscription(Image, topic, receive, qos))
-            self.get_logger().info(f"{name}: {topic} -> VP8/RTP 127.0.0.1:{CAMERAS[name][2]}")
+            self.get_logger().info(
+                f"{name}: {topic} -> Intel VA-API H.264/RTP "
+                f"127.0.0.1:{CAMERAS[name][2]} ({WIDTH}x{HEIGHT}, max {FPS} FPS)")
         self.timer = self.create_timer(10.0, self._report)
+        self.health_timer = self.create_timer(1.0, self._check_encoders)
+
+    def _check_encoders(self):
+        for name, output in self.outputs.items():
+            code = output.encoder.poll()
+            if code is not None or output.error:
+                # Make failure visible to the service supervisor; never leave
+                # a live ROS process with a dead encoder or silently use CPU.
+                raise RuntimeError(f"{name}: hardware H.264 encoder failed "
+                                   f"(exit={code}, error={output.error}); no CPU fallback")
 
     ## @brief Báo số ảnh đã ghi vào pipe để quan sát hoạt động nguồn/encoder.
     # @return None; đây không phải bằng chứng WebRTC/decoder/UI đang hoạt động.
@@ -190,21 +207,23 @@ class CameraGateway(Node):
 ## @brief Entry point: spin executor nhận ảnh, sau Ctrl-C thu hồi tài nguyên.
 # @return None khi kết thúc bình thường.
 # @throws KeyboardInterrupt được bắt; lỗi runtime khác lan ra sau finally.
-# Lưu ý constructor CameraGateway chạy trước try nên lỗi khởi tạo một phần
-# chưa được finally này bảo đảm dọn hết; đây là giới hạn implementation hiện tại.
 def main():
+    encoder_env = encoder_environment()
+    check_hardware(encoder_env)
     # Let Python deliver Ctrl-C as KeyboardInterrupt. Jazzy's default handler
     # can shut the ROS context down inside spin() while a camera callback is
     # being taken, which raises a RuntimeError before our encoders are closed.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = CameraGateway()
+    node = None
     try:
+        node = CameraGateway(encoder_env)
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
-        node.close()
-        node.destroy_node()
+        if node is not None:
+            node.close()
+            node.destroy_node()
         # Jazzy may already shut the default context down on SIGINT.
         rclpy.try_shutdown()
 

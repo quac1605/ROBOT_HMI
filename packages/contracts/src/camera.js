@@ -19,28 +19,16 @@ export const CameraQuerySchema = z.object({
   cameraId: CameraIdSchema,
 }).strict();
 
-// Stream descriptor: discriminated union theo kind
-// kind='file': mock — chỉ cho phép đúng 2 URL
-// kind='webrtc': Chặng 9+, HTTPS only, grant token phải kèm expiry
-export const CameraStreamDescriptorSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('file'),
-    cameraId: CameraIdSchema,
-    url: z.enum(['/demo/front.mp4', '/demo/rear.mp4']),
-  }).strict(),
-  z.object({
-    kind: z.literal('webrtc'),
-    cameraId: CameraIdSchema,
-    whepUrl: z.url().refine(v => new URL(v).protocol === 'https:',
-      { message: 'WHEP URL phải dùng HTTPS.' }),
-    grantToken: z.string().min(1).max(4096).optional(),
-    expiresAt: z.iso.datetime().optional(),
-  }).strict(),
-]).superRefine((v, ctx) => {
-  if (v.kind === 'file' && v.url !== `/demo/${v.cameraId}.mp4`) {
-    ctx.addIssue({ code: 'custom', message: 'URL và cameraId không khớp.' });
-  }
-  if (v.kind === 'webrtc' && v.grantToken && !v.expiresAt) {
+// Camera vận hành chỉ nhận WebRTC từ ROS 2 qua MediaMTX.
+export const CameraStreamDescriptorSchema = z.object({
+  kind: z.literal('webrtc'),
+  cameraId: CameraIdSchema,
+  whepUrl: z.url().refine(v => new URL(v).protocol === 'https:',
+    { message: 'WHEP URL phải dùng HTTPS.' }),
+  grantToken: z.string().min(1).max(4096).optional(),
+  expiresAt: z.iso.datetime().optional(),
+}).strict().superRefine((v, ctx) => {
+  if (v.grantToken && !v.expiresAt) {
     ctx.addIssue({ code: 'custom', message: 'Grant token phải có expiresAt.' });
   }
 });

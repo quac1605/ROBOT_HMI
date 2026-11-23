@@ -7,14 +7,13 @@ import { createMotionAdmissionGate } from '@robot-hmi/control-domain/motionAdmis
 import { createMappingDriveGate } from '@robot-hmi/control-domain/mappingDriveGate';
 import { createControlAuthority } from '@robot-hmi/control-domain/controlAuthority';
 import { RobotStateSchema } from '@robot-hmi/contracts/robotState';
-import { createMockRosAdapter } from './ros/mockRosAdapter.js';
+import { createRosRobotAdapter } from './ros/rosRobotAdapter.js';
 import { createControlSubjectRegistry } from './control/controlSubjectRegistry.js';
 import { createRobotStateService } from './services/robotStateService.js';
 import { createMapGridService } from './services/mapGridService.js';
 import { createJobService } from './services/jobService.js';
 import { createMappingService } from './services/mappingService.js';
 import { createMapActivationService } from './services/mapActivationService.js';
-import { createRoutesRepository } from './repositories/routes.js';
 import { createMissionsRepository } from './repositories/missions.js';
 import { createRouteService } from './services/routeService.js';
 import { createMissionService } from './services/missionService.js';
@@ -38,7 +37,7 @@ function createInitialRobotState() {
         pose: null,
         mapPose: null,
         poseSourceUpdateAgeMs: null,
-        velocity: { linearX: 0, angularZ: 0 },
+        velocity: null,
         batteryPercent: null,
         physicalEstopActive: null,
         gesture: null,
@@ -78,8 +77,6 @@ export function createRobotRuntime({
     logger,
     lifecycle,
     connectionRegistry,
-    mapPersistence,
-    assetStore,
     rosStatusSpecPath,
 }) {
     const sharedRobotState = createBackendRobotState();
@@ -97,18 +94,14 @@ export function createRobotRuntime({
     });
     const { cmdInService, slamCommand, rosStatusService } = gateway;
 
-    const adapter = createMockRosAdapter({
-        sourceHealthy: () => {
-            const state = sharedRobotState.getSnapshot();
-            return state.rosConnected === true;
-        },
-        onMotionCommand: command => cmdInService.onMotionCommand(command),
+    const adapter = createRosRobotAdapter({
+        rosStatusService, cmdInService, isConnected: gateway.isConnected,
     });
 
     const telemetry = {
         getControlState: () => ({
             snapshot: sharedRobotState.getSnapshot(),
-            transportStale: gateway.hasClient ? !gateway.isConnected() : false,
+            transportStale: !gateway.isConnected(),
         }),
     };
 
@@ -145,13 +138,7 @@ export function createRobotRuntime({
         lifecycle,
     });
 
-    const mapGridService = createMapGridService({
-        pool,
-        mapPersistence,
-        adapter,
-        registry: connectionRegistry,
-        lifecycle,
-    });
+    const mapGridService = createMapGridService({ registry: connectionRegistry });
     rosMapService = createRosMapService({
         enabled: config.ROS_MAP_ENABLED === 'true',
         setupPath: config.ROS_MAP_SETUP,
@@ -181,11 +168,8 @@ export function createRobotRuntime({
 
     const mappingService = createMappingService({
         pool,
-        mapPersistence,
-        adapter,
         motionGate,
         mappingDriveGate,
-        assertMappingFinishSafe: id => controlAuthority.assertMappingFinishSafe(id),
         sharedRobotState,
         jobService,
         slamCommand,
@@ -194,47 +178,21 @@ export function createRobotRuntime({
         }, mappingStopSubject),
         allowMappingRestartAfterStop: requestId =>
             controlAuthority.allowMappingRestartAfterStop(requestId),
-        getStartObservation: gateway.hasClient ? () => ({
+        getStartObservation: () => ({
             connected: gateway.isConnected(),
             connectionEpoch: gateway.getConnectionEpoch(),
             odomSequence: rosStatusService?.getPoseObservationSequence() ?? 0,
             mapSequence: rosMapService.getObservationSequence(),
             mapRevision: rosMapService.getMetadata().revision ?? null,
-        }) : null,
-        lifecycle,
+        }),
     });
 
-    mapActivationServiceInstance = createMapActivationService({
-        pool,
-        mapPersistence,
-        adapter,
-        motionGate,
-        sharedRobotState,
-        jobService,
-    });
+    mapActivationServiceInstance = createMapActivationService();
 
-    const routesRepo = createRoutesRepository(pool);
     const missionsRepo = createMissionsRepository(pool);
+    const routeService = createRouteService();
 
-    const routeService = createRouteService({
-        pool,
-        routesRepo,
-        mapPersistence,
-        adapter,
-        jobService,
-    });
-
-    missionServiceInstance = createMissionService({
-        pool,
-        missionsRepo,
-        mapPersistence,
-        adapter,
-        motionGate,
-        sharedRobotState,
-        registry: connectionRegistry,
-        lifecycle,
-        getOriginalPosition: () => cmdInService.getOriginalPosition(),
-    });
+    missionServiceInstance = createMissionService({ missionsRepo });
 
     const cameraService = createCameraService({
         mode: config.CAMERA_MEDIA_MODE,
@@ -245,28 +203,6 @@ export function createRobotRuntime({
     // Gateway đăng ký mọi topic trước khi mở duy nhất một kết nối rosbridge.
     gateway.start();
     rosMapService.start();
-
-    function publishMappingPose() {
-        // Có /odom thật thì pose mock của mapping không được ghi đè lên.
-        if (rosStatusService) return;
-        const state = sharedRobotState.getSnapshot();
-        if (state.mode !== 'mapping' || !state.activeMappingSessionId) return;
-        let observation;
-        try { observation = adapter.getMappingObservation(state.activeMappingSessionId); }
-        catch { return; }
-        if (!observation) return;
-        sharedRobotState.update({
-            pose: observation.pose,
-            poseSourceUpdateAgeMs: observation.lastSourceUpdateAgeMs,
-            // Chỉ nguồn mới chứng minh tracking; heartbeat stale không giả tạo pose mới.
-            localization: observation.sourceState === 'live'
-                ? { status: 'tracking', reason: null }
-                : { status: 'lost', reason: 'MAPPING_POSE_STALE' },
-        });
-    }
-    const unsubscribeMappingPose = adapter.subscribeMapping(publishMappingPose);
-    const mappingAgeTimer = setInterval(publishMappingPose, 200);
-    mappingAgeTimer.unref?.();
 
     return {
         sharedRobotState,
@@ -282,7 +218,6 @@ export function createRobotRuntime({
         jobService,
         mappingService,
         mapActivationService: mapActivationServiceInstance,
-        routesRepo,
         missionsRepo,
         routeService,
         missionService: missionServiceInstance,
@@ -291,8 +226,6 @@ export function createRobotRuntime({
         rosStatusService,
         dispose() {
             cameraService.dispose();
-            clearInterval(mappingAgeTimer);
-            unsubscribeMappingPose();
             mapGridService.dispose();
             rosMapService.dispose();
             missionServiceInstance.dispose();

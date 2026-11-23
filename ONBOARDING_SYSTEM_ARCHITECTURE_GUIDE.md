@@ -1,12 +1,17 @@
 # ROBOT_HMI — Hướng dẫn kiến trúc, luồng ROS 2 và đọc hiểu source
 
-**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi tên UI qua `/selected_map`; nút xóa chỉ tác động catalog trên backend. SQL lịch sử vẫn được giữ, không thêm migration. Các kết quả kiểm thử tháng 10 ở cuối tài liệu là lịch sử, kết quả hiện tại nằm trong OPTIMIZATION_BASELINE.md.
+> **Tài liệu lịch sử, rà soát lại nhãn ngày 23/11/2026.** Nội dung bên dưới
+> mô tả checkout tháng 10/2026 và bổ sung trước 18/11, không phải cấu hình chạy
+> hiện tại. Mock/VP8/luồng mission cũ đã thay đổi. Dùng
+> [quickstart](OPERATIONS_QUICKSTART.md), [hợp đồng ROS](readme_ros.md) và
+> [camera 15 FPS + GPU H.264](tools/ros-camera/README.md) cho phiên bản hiện hành.
+> Kết quả fixture cũ chỉ chứng minh phiên bản được ghi trong báo cáo.
 
 Ngày rà soát: **15/10/2026**. Đối tượng: kỹ sư mới tiếp quản hệ thống.
 
 ## 1. Phạm vi và cách sử dụng báo cáo
 
-Đây là tài liệu mô tả **implementation đang có**, kèm các giới hạn phát hiện khi đọc source. Các đề xuất ở cuối tài liệu là công việc tương lai, không phải tính năng đã triển khai. Đợt này chỉ thêm comment trong source; không sửa thuật toán, timeout, cấu hình, schema, test, database hoặc kết nối motor.
+Đây là tài liệu mô tả **implementation tại thời điểm rà soát lịch sử**, kèm các giới hạn phát hiện khi đọc source. Các đề xuất ở cuối tài liệu là công việc tương lai, không phải tính năng đã triển khai. Đợt này chỉ thêm comment trong source; không sửa thuật toán, timeout, cấu hình, schema, test, database hoặc kết nối motor.
 
 | Đường dẫn trong yêu cầu Windows | Checkout thực tế được kiểm tra trên Ubuntu | HEAD trước khi thêm comment |
 | --- | --- | --- |

@@ -36,7 +36,7 @@ export const StopMappingResponseSchema = z
 export const MapAssetSchema = z
   .object({
     type: z.enum(['grid_json', 'yaml_meta', 'preview_png']),
-    source: z.enum(['mock', 'ros']),
+    source: z.literal('ros'),
     storage: z.enum(['memory', 'filesystem']),
     status: z.enum(['pending', 'ready']),
   })
@@ -45,7 +45,7 @@ export const MapAssetSchema = z
 export const MapCapabilitiesSchema = z
   .object({
     hasOccupancyGrid: z.boolean(),
-    hasSlamState: z.literal(false), // Nhất quán: mock Chặng 6 không có SLAM state file
+    hasSlamState: z.literal(false), // Snapshot OccupancyGrid không có SLAM state file
     canResumeMapping: z.boolean(),
     canLocalize: z.boolean(),
     canNavigate: z.boolean(),

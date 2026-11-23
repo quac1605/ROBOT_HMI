@@ -11,8 +11,8 @@ export const CONTROL_POLICY = Object.freeze({
     cameraStaleMs: 1500,     // Frame camera cũ hơn 1500ms → không được lái
     robotStaleMs: 2000,      // Telemetry cũ hơn 2000ms → không được lái
     heartbeatStaleMs: 350,   // Không nhận heartbeat trong 350ms → không được lái
-    motionSampleMaxAgeMs: 200, // Mock observation budget, not a motor watchdog guarantee.
-    cameraRequiredForTeleop: true, // Demo policy: bắt buộc camera fresh mới cho lái
+    motionSampleMaxAgeMs: 200, // Tuổi tối đa của mẫu vận tốc đo nhận từ /odom.
+    cameraRequiredForTeleop: true, // Bắt buộc camera fresh mới cho lái
     zeroTolerance: 1e-6,
 });
 
@@ -87,11 +87,8 @@ export function selectCanDrive({ authenticated, control, robot, camera, now, con
         Number.isFinite(at) && now >= at && now - at < ttl;
 
     if (!authenticated) reasons.push('AUTH_REQUIRED');
-    if (!['mock', 'hardware'].includes(control.controlProfile)) {
+    if (control.controlProfile !== 'hardware') {
         reasons.push('CONTROL_PROFILE_UNKNOWN');
-    }
-    if (control.controlProfile === 'hardware' && control.hardwareReady !== true) {
-        reasons.push('HARDWARE_NOT_READY');
     }
     if (!control.ready || control.phase === 'reconciling') reasons.push('CONTROL_NOT_READY');
     if (control.stopUnconfirmed) reasons.push('STOP_UNCONFIRMED');

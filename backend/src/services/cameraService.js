@@ -41,16 +41,16 @@ const CAMERAS = [
 /**
  * Tạo registry vé camera trong RAM của một runtime backend.
  * @param {object} [options={}] Các phụ thuộc được inject để test với đồng hồ giả.
- * @param {'demo'|'ros'} [options.mode='demo'] Demo trả MP4; ros trả descriptor WHEP.
+ * @param {'ros'} [options.mode='ros'] Camera ROS 2 qua WHEP.
  * @param {string} [options.whepBaseUrl] URL HTTPS MediaMTX mà browser truy cập được.
  * @param {object} [options.lifecycle] Kiểm tra và nhận thông báo thu hồi session.
  * @param {() => number} [options.now=Date.now] Đồng hồ epoch, đơn vị millisecond.
  * @returns {object} API list/get descriptor, authorizeMediaRequest và dispose.
  * @throws {Error} CAMERA_ROS_CONFIGURATION_REQUIRED nếu ros thiếu cấu hình.
  */
-export function createCameraService({ mode = 'demo', whepBaseUrl, lifecycle,
+export function createCameraService({ mode = 'ros', whepBaseUrl, lifecycle,
     now = Date.now } = {}) {
-    if (mode === 'ros' && (!lifecycle || !whepBaseUrl)) {
+    if (mode !== 'ros' || !lifecycle || !whepBaseUrl) {
         throw new Error('CAMERA_ROS_CONFIGURATION_REQUIRED');
     }
     const grants = new Map();
@@ -105,11 +105,6 @@ export function createCameraService({ mode = 'demo', whepBaseUrl, lifecycle,
                 });
             }
 
-            if (mode === 'demo') {
-                return GetCameraStreamResponseSchema.parse({
-                    kind: 'file', cameraId, url: `/demo/${cameraId}.mp4`,
-                });
-            }
             lifecycle?.assertSidCurrent(sid);
             prune();
             if (grants.size >= MAX_GRANTS) {

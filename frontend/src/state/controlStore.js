@@ -5,8 +5,7 @@ export const useControlStore = create((set) => ({
     // --- Control phase & identity ---
     phase: 'idle',          // 'idle'|'acquiring'|'granted'|'driving'|'stopping'|'revoked'|'reconciling'|'error'
     controlGeneration: 0,
-    controlProfile: 'unknown', // 'mock'|'hardware'|'unknown'
-    hardwareReady: false,
+    controlProfile: 'unknown', // 'hardware'|'unknown'
     ready: false,
 
     // --- Lease detail (chỉ có khi phase='granted'/'driving') ---

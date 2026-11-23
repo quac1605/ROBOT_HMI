@@ -1,6 +1,8 @@
 # Khởi động ROBOT_HMI, xem camera, `/gesture`, bản đồ `/map` và vị trí `/odom` trong LAN
 
-**Cập nhật 13/11/2026:** xem [luồng chạy hiện tại](OPERATIONS_QUICKSTART.md), [audit code](CODEBASE_OPTIMIZATION_AUDIT.md) và [dependency](DEPENDENCY_AUDIT.md). Navigation remote chọn YAML/PGM từ filesystem, gửi tên qua `/selected_map` và có xác nhận xóa map; SQL lịch sử vẫn được giữ. Đợt này không thêm migration.
+> Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026: chỉ dùng dữ liệu ROS 2 thật. Camera nguồn 15 FPS,
+> gateway mã hóa H.264 bằng GPU Intel (phương án C + D). Xem
+> [cấu hình camera](tools/ros-camera/README.md) và [kết quả kiểm chứng](tools/ros-camera/VALIDATION.md).
 
 Tài liệu này dành cho người mới tiếp quản repository tại
 `/home/vistar/projects/ROBOT_HMI`. Mục tiêu của lần chạy là: mở trang HMI từ
@@ -11,33 +13,29 @@ tọa độ và hướng robot từ `/odom`, trạng thái nhận diện cử ch
 trong `/opt/ros/jazzy`** và cấu hình LAN của repository hiện tại. Nếu mạng
 thay đổi, kiểm lại IP trước khi chạy.
 
-> **Phạm vi an toàn:** Camera `/image_front`, `/image_rear`, bản đồ live `/map`
-> và vị trí live `/odom` là dữ liệu ROS 2 thật khi các nguồn tương ứng hoạt
-> động. Ở chế độ `remote`, khi chưa có bản đồ đầu tiên, màn hình live báo chờ/lỗi.
-> MappingPage giữ ảnh gần nhất trong cùng phiên khi `/map` gián đoạn, cảnh báo
-> bên dưới sau 3 giây và tự phục hồi khi có dữ liệu mới. Navigation remote chờ người dùng chọn bản đồ từ
-> filesystem rồi nhận `/map` và `/odom` mới; snapshot SQL không nằm trong
-> danh sách này.
-> Backend điều khiển vẫn dùng `ROBOT_ADAPTER=mock`, nhưng khi có
-> `ROSBRIDGE_URL`, lệnh điều khiển được chấp nhận trên UI vẫn có thể được
-> publish lên `/cmd_in` thật. Thấy video, bản đồ hoặc vị trí **không** chứng
-> minh motor hay teleop phần cứng đã sẵn sàng. Có thể chọn một đích trên bản
-> đồ ROS sau khi chọn map từ catalog; route/mission SQL là luồng legacy riêng. Không dùng trang
-> này để thử lái robot thật; `hardwareReady` vẫn là `false`. Giá trị
-> `hardwareReady=false` **không phải khóa chặn `/cmd_in`**. Xác nhận dừng trên
-> UI và tiến trình mapping/mission hiện dựa vào mock adapter, không phải ACK
-> hoặc phép đo chuyển động từ robot vật lý.
+Ứng dụng dùng `ROBOT_ADAPTER=ros`, `CAMERA_MEDIA_MODE=ros`, frontend
+`remote` và `ROS_MAP_ENABLED=true`; `ROSBRIDGE_URL` bắt buộc. Không còn
+client/adapter mô phỏng, video demo hoặc dữ liệu tự sinh khi mất ROS.
+Vị trí và vận tốc đo lấy từ `/odom`; thiếu vận tốc hợp lệ sẽ trả `null`.
+Các lệnh `/cmd_in`, `/map_name`, `/selected_map` gửi qua rosbridge là lệnh thật.
+Khi backend nối lại rosbridge, nó gửi `STOP` với joystick 0 và target rỗng.
 
-> **Giới hạn bản đồ lưu:** `finish_mapping` của backend hiện vẫn lấy grid từ
-> mock adapter. Bản đồ mới lưu mang `source=mock` ngay cả khi frontend chạy
-> `remote`; nó không phải snapshot của ROS `/map` để đánh giá kết quả SLAM thật.
-> Mục 4–7 bên dưới hướng dẫn kiểm **dữ liệu live** từ `/map` và `/odom`.
+Mapping giữ ảnh gần nhất trong cùng phiên khi `/map` gián đoạn và báo dữ liệu
+cũ. Navigation đọc YAML/PGM trong `MAP_CATALOG_ROOT`, chờ `/map` khớp và
+`/odom` mới sau khi chọn bản đồ. Ô trống (`occupancy=0`) có màu **#FFFFCC**;
+ô chưa biết (`-1`) vẫn xám #B0BEC5.
+
+**Dừng Mapping** đóng phiên HMI và gửi `STOP`; đây không phải ACK robot đã
+đứng yên hoặc đã lưu file. API `finish_mapping`, snapshot/grid SQL và
+route/mission legacy chưa có tích hợp ROS sẽ trả `501 ROS_OPERATION_NOT_SUPPORTED`.
+Không có tiến độ hay kết quả nhiệm vụ tự sinh. Xem camera/bản đồ không xác nhận
+khả năng điều khiển phần cứng.
 
 ## 1. Hiểu các thành phần trước khi mở terminal
 
 ```text
 Camera ROS node ── /image_front, /image_rear ──> ROS camera gateway
-                                                    │ VP8/RTP loopback
+                                                    │ H.264/RTP bằng GPU Intel
                                                     ▼
 Máy xem web ── WebRTC UDP :8189 ─────────────────> MediaMTX
       │                                             ▲ HTTPS :8889 (WHEP)
@@ -45,7 +43,7 @@ Máy xem web ── WebRTC UDP :8189 ──────────────�
                               └── API/WS loopback ──> Backend :3001 ── PostgreSQL dev
                                                         ▲
 Node ROS phát /map ── nav_msgs/msg/OccupancyGrid ──> worker rclpy ──> API bản đồ
-Node ROS phát /odom, /cmd_vel, /gesture, /tf, /tf_static ──> rosbridge_server :9090
+Node ROS phát /odom, /gesture, /tf, /tf_static ──> rosbridge_server :9090
                                                        ⇅ WebSocket loopback
                                             Backend :3001 ── /cmd_in ──> robot
 ```
@@ -55,8 +53,8 @@ Node ROS phát /odom, /cmd_vel, /gesture, /tf, /tf_static ──> rosbridge_serv
 | Camera ROS node | Máy Ubuntu gắn camera | Publish hai topic ảnh. Chỉ chạy **một** node. |
 | ROS camera gateway | Cùng máy Ubuntu | Subscribe hai topic, kiểm metadata, mã hóa video. |
 | MediaMTX | Cùng máy Ubuntu | Nhận RTP trên loopback; cấp WebRTC video cho browser. |
-| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/cmd_vel`, `/gesture` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
-| rosbridge_server | Cùng máy Ubuntu | Một cầu WebSocket cục bộ cho backend đọc `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và phát `/cmd_in`, `/map_name`, `/selected_map`. |
+| Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/gesture` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
+| rosbridge_server | Cùng máy Ubuntu | Một cầu WebSocket cục bộ cho backend đọc `/odom`, `/gesture`, `/tf`, `/tf_static` và phát `/cmd_in`, `/map_name`, `/selected_map`. |
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
@@ -104,27 +102,19 @@ Kiểm tra nhanh các thành phần đã cài, **không cài lại nếu chúng 
 ```bash
 test -d frontend/node_modules && echo 'Frontend dependencies: có'
 test -d backend/node_modules && echo 'Backend dependencies: có'
-test -s docs/public/demo/front.mp4 && test -s docs/public/demo/rear.mp4 && \
-  echo 'Hai video demo Vite yêu cầu: có'
 test -x tools/ros-camera/.bin/mediamtx && echo 'MediaMTX: có'
 source /opt/ros/jazzy/setup.bash
 ros2 pkg prefix rosbridge_server
 python3 -c 'import rclpy, nav_msgs.msg' && echo 'ROS Python cho /map: có'
 test -f ros2_ws/install/setup.bash && echo 'Workspace robot_hmi_msgs đã build'
 test -f /home/vistar/projects/ros2_ws/install/setup.bash && echo 'Workspace camera đã build'
-for plugin in rawvideoparse videoconvert vp8enc rtpvp8pay; do
-  if gst-inspect-1.0 "$plugin" >/dev/null 2>&1; then
-    echo "$plugin: có"
-  else
-    echo "$plugin: thiếu"
-  fi
-done
+python3 tools/ros-camera/hardware_h264.py
 test -f backend/.env && echo 'Backend dev env: có'
 ```
 
-`ros2 pkg prefix rosbridge_server` phải in `/opt/ros/jazzy`. Vite kiểm hai MP4
-trong `docs/public/demo/` cả khi chạy `remote`; nếu thiếu, xem mục 3.1 trước
-khi khởi động Terminal A. Nếu thiếu mục khác, xử lý theo mục 3 rồi quay lại đây.
+`ros2 pkg prefix rosbridge_server` phải in `/opt/ros/jazzy`. Lệnh
+`hardware_h264.py` kiểm quyền truy cập GPU và plugin, tự dùng runtime local
+nếu đã cài; chưa kiểm mã hóa ảnh thật. Nếu thiếu mục nào, xử lý theo mục 3.
 Nếu mọi mục đã có, kiểm thêm interface ROS bằng
 `source ros2_ws/install/setup.bash && ros2 interface show robot_hmi_msgs/msg/CmdIn`;
 nếu lệnh này lỗi thì build lại như mục 3.2. Sau đó đi thẳng **mục 4**. Đừng
@@ -153,23 +143,7 @@ npm ci --prefix frontend
 `npm ci` tải package và **thay nội dung `node_modules`** của package đích;
 chỉ chạy các dòng cho package bị thiếu, theo thứ tự ở trên.
 
-Hai video `docs/public/demo/front.mp4` và `rear.mp4` là tài nguyên local bị
-Git bỏ qua. Vite yêu cầu chúng khi dev **và** build, kể cả frontend `remote`,
-vì backend vẫn có thể dùng camera demo. Trên máy mới, ưu tiên bàn giao đủ hai
-file cùng `manifest.json`. Nếu **cả ba file đều chưa có**, cần FFmpeg với
-encoder `libx264` để tạo tài nguyên giả lập. Nếu máy chưa có `ffmpeg`, cài
-bằng `sudo apt install ffmpeg`; kiểm encoder trước khi chạy script:
-
-```bash
-cd /home/vistar/projects/ROBOT_HMI/frontend
-ffmpeg -hide_banner -encoders | grep libx264
-npm run assets:demo
-```
-
-Nếu chỉ thiếu một file, khôi phục cả bộ từ bản bàn giao trước. Script tạo demo
-cố ý từ chối ghi đè file còn tồn tại; không sao chép toàn bộ `docs/public/`
-vào `frontend/public/`. Video demo chỉ là pattern kiểm thử, không phải ảnh
-camera ROS thật.
+Dev và build không cần video mẫu hoặc FFmpeg. Camera UI chỉ lấy ảnh ROS thật qua WHEP.
 
 Nếu MediaMTX chưa có:
 
@@ -178,16 +152,29 @@ cd /home/vistar/projects/ROBOT_HMI
 bash tools/ros-camera/install_mediamtx.sh
 ```
 
-Script tải bản MediaMTX đã ghim phiên bản và kiểm SHA-256. Nếu thiếu plugin
-GStreamer của gateway, cài các gói Ubuntu sau:
+Script tải MediaMTX v1.21.2 đã ghim và kiểm SHA-256. Gateway cần Intel GPU
+có driver VA-API hỗ trợ H.264 và tài khoản chạy đọc/ghi được `/dev/dri/renderD*`.
+Nếu thiếu GStreamer cơ bản, cài:
 
 ```bash
 sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-base \
   gstreamer1.0-plugins-good
-for plugin in rawvideoparse videoconvert vp8enc rtpvp8pay; do
-  gst-inspect-1.0 "$plugin" >/dev/null || exit 1
-done
 ```
+
+Trên Ubuntu 24.04 **amd64**, cài các plugin VA/H.264 còn thiếu vào project:
+
+```bash
+cd /home/vistar/projects/ROBOT_HMI
+bash tools/ros-camera/install_h264_runtime.sh
+python3 tools/ros-camera/hardware_h264.py
+```
+
+Installer không cần sudo, lấy gói từ APT và đặt trong
+`tools/ros-camera/.local/h264-runtime` (không có sau clone). Nó dùng driver Intel
+đã có trên hệ thống; không cài driver hoặc cấp quyền GPU. Nếu đã có runtime,
+script giữ nguyên. Gateway báo lỗi nếu thiếu GPU/plugin hoặc encoder chết;
+không chuyển sang encoder CPU. Máy dùng NVIDIA/Jetson chưa được hỗ trợ bởi
+pipeline Intel này. Chi tiết: [camera gateway](tools/ros-camera/README.md).
 
 Camera node C++ ở workspace riêng cần `libopencv-dev`, ROS `sensor_msgs`
 và SDK `librealsense2`. Máy này có OpenCV và librealsense2 2.58.4 ở
@@ -197,10 +184,15 @@ và SDK `librealsense2`. Máy này có OpenCV và librealsense2 2.58.4 ở
 pkg-config --modversion opencv4 realsense2
 source /opt/ros/jazzy/setup.bash
 cd /home/vistar/projects/ros2_ws
-colcon build --packages-select camera --symlink-install
+colcon build --packages-select camera --symlink-install --executor sequential \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ros2 pkg prefix camera
 ```
+
+Cần bàn giao cả source camera đã sửa tại workspace riêng. `fps` trong YAML
+và mặc định C++ đều là **15**, áp dụng vào profile capture RealSense 640×360.
+Sau build phải dừng node cũ ở terminal sở hữu rồi chạy lại; không mở driver thứ hai.
 
 Nếu `opencv4`/`sensor_msgs` thiếu, chạy
 `sudo apt install libopencv-dev ros-jazzy-sensor-msgs` rồi build lại. Nếu
@@ -213,7 +205,7 @@ chỉ để cài rosbridge; rosbridge không phụ thuộc SDK camera.
 Nếu lệnh kiểm Python ROS ở mục 2 thất bại, cài bằng
 `sudo apt install ros-jazzy-rclpy ros-jazzy-nav-msgs` rồi kiểm lại sau khi
 source Jazzy. Backend dùng
-rosbridge để đọc `/odom`, `/cmd_vel`, `/gesture` và TF, đồng thời phát `/cmd_in`; worker
+rosbridge để đọc `/odom`, `/gesture` và TF, đồng thời phát `/cmd_in`; worker
 `/map` dùng `rclpy` riêng. Chỉ cần rosbridge trên máy Ubuntu chạy backend;
 browser không kết nối trực tiếp tới cổng `9090`.
 
@@ -306,14 +298,14 @@ development đã chuẩn bị, `SESSION_SECRET` ngẫu nhiên 64–128 ký tự 
 `DATA_DIR` là đường dẫn tuyệt đối. Có thể tạo secret cục bộ bằng
 `openssl rand -hex 32`; không dùng secret mẫu hay gửi secret ra ngoài. Giữ
 `NODE_ENV=development`, `HOST=127.0.0.1`, `PORT=3001`,
-`ROBOT_ADAPTER=mock`, `CAMERA_MEDIA_MODE=ros`, `ROS_MAP_ENABLED=true`,
+`ROBOT_ADAPTER=ros`, `CAMERA_MEDIA_MODE=ros`, `ROS_MAP_ENABLED=true`,
 `ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash` (hoặc để dùng mặc định Jazzy) và
 `ROSBRIDGE_URL=ws://127.0.0.1:9090`. Đặt `MAP_CATALOG_ROOT` tới thư mục
 `ban_do` backend đọc được, mặc định `/home/vistar/ket_qua_g3/ban_do`. Nếu tách máy,
 phải mount/sync bản đồ từ robot tới backend và giữ tên thư mục. Từ 13/11/2026,
 `/selected_map` gửi đúng tên hiển thị trên UI; `ROBOT_MAP_ROOT` không còn được dùng.
 Worker `/map` chạy độc lập với
-`ROSBRIDGE_URL`; nếu biến này trống, Navigation không nhận `/odom`. Script
+`ROSBRIDGE_URL`; backend vẫn bắt buộc URL hợp lệ để đọc `/odom` và gửi lệnh. Script
 khởi động LAN ở mục 5
 sẽ ghi đè `APP_ORIGIN`, `CAMERA_WHEP_BASE_URL` và `TRUST_LOOPBACK_PROXY` theo
 IP; URL WHEP dùng cổng **5173** cùng Origin với web. **Không dùng
@@ -504,25 +496,25 @@ vẫn hợp lệ nếu transform cần thiết đã đến từ `/tf`. Backend s
 `RELIABLE`/`TRANSIENT_LOCAL` để nhận transform tĩnh đã phát trước lúc nối;
 transform động từ `/tf` phải còn mới trong 1500 ms.
 
-### 4.4. Vận tốc từ `/cmd_vel` và chiều điều khiển `/cmd_in`
+### 4.4. Vận tốc đo từ `/odom` và chiều điều khiển `/cmd_in`
 
-Phiên bản code hiện tại subscribe `/cmd_vel` với kiểu
-`geometry_msgs/msg/Twist`. Giá trị `linear.x` (m/s) và `angular.z` (rad/s)
-được đưa vào `robot.state.velocity`; sau 1500 ms không có message mới, backend
-đưa vận tốc hiển thị về 0. Trong terminal ROS có cùng domain với robot:
+Backend lấy `linear.x` (m/s), `angular.z` (rad/s) trong `/odom.twist.twist`.
+`/cmd_vel` không còn là nguồn vận tốc của HMI. Vận tốc hợp lệ cần header stamp
+ROS dương và tăng liên tiếp. `robot.state.velocity` dùng timeout **1500 ms**;
+thiếu mẫu hợp lệ, quá hạn hoặc mất kết nối thì `null`, không tự hiển thị 0.
+Riêng observation dùng trong control/xác nhận dừng phải mới **dưới 200 ms**.
+Có vận tốc hiển thị chưa chắc có mẫu đo đủ mới cho control; tuổi mẫu tính theo
+lúc backend nhận, không đo độ trễ end-to-end. Trong terminal cùng ROS domain:
 
 ```bash
-ros2 topic info /cmd_vel -v
-ros2 topic echo /cmd_vel --once  # chỉ chạy khi có publisher; lệnh đợi message
+ros2 topic echo /odom --once --no-arr
+ros2 topic hz /odom
 ```
 
-`/cmd_vel` cần publisher từ robot để ô vận tốc trên Navigation phản ánh dữ
-liệu của topic này. Đây là lệnh vận tốc do node ROS phát, không phải phép đo
-từ bánh xe. Sau khi Terminal R và A đã chạy, kiểm thêm
-`ros2 topic info /cmd_in -v`: rosbridge sẽ advertise topic kiểu
-`robot_hmi_msgs/msg/CmdIn`. Khi rosbridge vừa kết nối, backend phát một gói
-`STOP` với vận tốc 0 và `target=[]`; sau đó chỉ phát khi có lệnh được chấp nhận.
-Không gửi lệnh thử tới robot chỉ để kiểm việc khởi động web.
+Lệnh `hz` chạy đến khi nhấn `Ctrl+C`. Sau khi Terminal R/A chạy, kiểm
+`ros2 topic info /cmd_in -v`: rosbridge advertise `robot_hmi_msgs/msg/CmdIn`.
+Khi kết nối, backend gửi `STOP` với joystick 0 và `target=[]`; thông báo đã gửi
+không phải phản hồi thực thi của robot. Không gửi lệnh thử chỉ để kiểm web.
 Khi ROS và điều kiện điều khiển của HMI sẵn sàng, trên NavigationPage bật manual
 phát `MANUAL`. Nhả joystick hoặc phím W/A/S/D phát vận tốc 0 trong mode
 `MANUAL`; switch vẫn bật và có thể lái tiếp trên cùng quyền điều khiển. HMI
@@ -538,7 +530,7 @@ backend nhận `PUT /api/navigation/original-position` hoặc
 điểm đích. `AUTO` mang `joystick.v_m = 0`, `joystick.v_rad = 0`; mỗi pose có
 `header.frame_id = map`, vị trí mét và hướng quaternion. Khi chưa chọn vị trí
 ban đầu, `original_poss.header.stamp = 0`. Các mode khác `AUTO` gửi `target=[]`.
-Dừng mapping, yêu cầu dừng hoặc hủy mission phát `STOP` với vận tốc 0.
+Dừng mapping hoặc yêu cầu dừng phát `STOP` với vận tốc 0; API hủy mission legacy chưa hỗ trợ ROS.
 Ở trang Mapping, **Dừng** đóng phiên HMI mà không chờ `/odom` xác nhận. Có thể
 nhập tên mới và bấm **Bắt đầu** tiếp; lệnh Start vẫn cần rosbridge kết nối.
 Trạng thái “đã gửi STOP” chỉ là xác nhận đường gửi tới rosbridge, không phải
@@ -655,7 +647,7 @@ bash tools/run_rosbridge.sh
 Kỳ vọng log báo WebSocket server chạy ở cổng `9090`; `ss -lnt | grep :9090`
 phải cho thấy địa chỉ `127.0.0.1:9090`. Script source Jazzy và overlay HMI,
 kiểm kiểu `robot_hmi_msgs/msg/CmdIn`, rồi chạy **một** rosbridge cho tất cả
-topic backend dùng: nhận `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static`
+topic backend dùng: nhận `/odom`, `/gesture`, `/tf`, `/tf_static`
 và phát `/cmd_in`, `/map_name` (`std_msgs/msg/String`). Không mở rosbridge riêng
 cho từng topic. Trong `backend/.env`, đặt `ROSBRIDGE_URL=ws://127.0.0.1:9090`.
 Dữ liệu `/map_name` hiện mới được HMI phát; node SLAM robot chưa subscribe
@@ -706,15 +698,14 @@ gán, chứng chỉ còn hạn/có SAN đúng IP và `backend/.env` tồn tại.
 Vite dev server. Vite proxy API/WS vào backend loopback và WHEP
 `/front/whep`, `/rear/whep` vào MediaMTX `https://<IP>:8889` bằng chứng chỉ
 đã kiểm. Với `ROSBRIDGE_URL` trong `backend/.env`, backend duy trì kết nối tới
-Terminal R, subscribe `/odom`, `/cmd_vel`, `/gesture`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
+Terminal R, subscribe `/odom`, `/gesture`, `/tf`, `/tf_static` và gửi trạng thái mới nhất
 qua WebSocket `/ws`. Một lần `Ctrl+C` dừng cả backend lẫn Vite.
 
 Vite dev server phục vụ code hiện tại và hot reload; **không cần build trước
 mỗi lần chạy**. Khi muốn kiểm build riêng, từ `frontend/` chạy
-`VITE_ROBOT_CLIENT=remote npm run build`; build thiếu hoặc sai mode sẽ thất bại
-ngay và build không tự khởi động server. Dùng `mock` thay `remote` chỉ khi cần
-kiểm build phát triển. Backend có thể đọc/ghi session
-và reconcile map/mission trong DB dev, nhưng script không chạy migration.
+`VITE_ROBOT_CLIENT=remote npm run build`. `remote` là mặc định và là mode duy
+nhất hợp lệ. Build không khởi động server. Backend dùng DB cho đăng nhập,
+phiên HMI và dữ liệu đã lưu; script LAN không chạy migration.
 Nếu `BACKEND_START_FAILED`, kiểm PostgreSQL, `.env`, migration và cổng 3001;
 không tiếp tục đăng nhập khi backend chưa chạy.
 
@@ -752,12 +743,13 @@ source /home/vistar/projects/ros2_ws/install/setup.bash
 python3 -u tools/ros-camera/ros_camera_gateway.py
 ```
 
-Kỳ vọng log `front: /image_front -> VP8/RTP 127.0.0.1:5004`, dòng tương tự
-cho rear `5006`, rồi `sent frames front=... rear=...` mỗi 10 giây. Các bộ đếm
-phải tăng khi camera node đang publish. Gateway chạy hai tiến trình GStreamer
-con; `Ctrl+C` sẽ dọn chúng. MediaMTX tiếp đó phải báo front/rear `stream is
-available and online, 1 track (VP8)`. Gateway mã hóa tối đa 15 FPS mỗi camera;
-node nguồn có thể publish tới 30 FPS. Nếu counter không tăng, quay lại mục 4.
+Kỳ vọng log front/rear cho biết **Intel VA-API H.264**, RTP loopback
+`5004`/`5006`, và `sent frames front=... rear=...` tăng mỗi 10 giây.
+MediaMTX phải báo cả hai path `stream is available and online, 1 track (H264)`.
+Nguồn và gateway đều cấu hình **15 FPS**, 640×360; bitrate encoder **700 kbit/s
+mỗi camera**. Hai encoder vẫn chạy khi chưa có người xem. CPU còn xử lý ROS,
+copy ảnh và đổi BGR sang NV12; phần mã hóa H.264 chuyển sang GPU.
+Nếu encoder chết, gateway thoát báo lỗi và dọn các child; xử lý lỗi rồi khởi động lại.
 
 Không có terminal riêng cho `/map`: worker `robot_hmi_map_raster` tự khởi động
 trong backend của Terminal A khi `ROS_MAP_ENABLED=true`. Backend giữ hai
@@ -767,6 +759,39 @@ trên NavigationPage, polling chỉ bật sau khi chọn bản đồ và nhận 
 mới. Tab ẩn tạm dừng polling và refresh khi quay lại.
 Rosbridge ở Terminal R nhận các topic
 trạng thái ROS, còn backend giữ subscription `/odom` và TF khi chưa có browser.
+
+### 5.6. Áp dụng bản cập nhật C + D trên máy đang chạy
+
+1. Dừng Terminal C (gateway), B (MediaMTX) và node camera tại terminal sở hữu.
+2. Build lại camera theo mục 3.1; kiểm YAML và C++ mặc định 15 FPS. Chỉ cập nhật
+   HMI mà chưa bàn giao/build workspace camera sẽ không giảm FPS nguồn.
+3. Chạy installer nếu thiếu plugin, rồi `hardware_h264.py` đến khi đạt.
+4. Chạy lại node camera, Terminal B và C bằng source/config mới. Cả RTP encoder
+   và SDP MediaMTX phải cùng H.264; không giữ MediaMTX cấu hình VP8 cũ.
+5. Khởi động lại Terminal A nếu backend/config ROS-only cũng được cập nhật;
+   tải lại trang để tạo phiên WebRTC mới. Frontend tự thương lượng codec.
+
+### 5.7. Kiểm chứng đường camera bằng dữ liệu thật
+
+Giữ **node nguồn camera** chạy, dừng B và C để giải phóng UDP 5004/5006.
+Trong terminal cùng ROS domain:
+
+```bash
+cd /home/vistar/projects/ROBOT_HMI
+source /opt/ros/jazzy/setup.bash
+python3 tools/ros-camera/verify_camera_live.py --seconds 15
+```
+
+Test tự mở gateway production, đọc cả hai topic và RTP, kiểm 15 FPS ±20%,
+SPS/PPS/IDR, sequence RTP và giải mã H.264 bằng GPU. Cần ít nhất 45 frame
+mỗi camera và giải mã được ít nhất 95% frame RTP. Test không tạo ảnh hoặc
+phát lệnh ROS; video tạm và gateway do test mở được dọn khi kết thúc.
+Sau test, mở lại B/C theo mục 5.4–5.5. Không chạy thêm gateway song song.
+
+[Kết quả đã đo](tools/ros-camera/VALIDATION.md) trên hai camera thật chưa bao gồm
+SLAM, `/odom` hay browser. Khi robot chạy toàn bộ stack, cần đo CPU theo tiến
+trình, tần số và độ trễ `/odom` tại motion planner, video front/rear trên UI.
+Không dùng kết quả test camera riêng để kết luận robot đã hết lượn.
 
 ## 6. Kiểm tra dịch vụ trước khi mở browser
 
@@ -796,7 +821,6 @@ source /opt/ros/jazzy/setup.bash
 source /home/vistar/projects/ROBOT_HMI/ros2_ws/install/setup.bash
 ros2 topic info /map -v
 ros2 topic info /odom -v
-ros2 topic info /cmd_vel -v
 ros2 topic info /gesture -v
 ros2 topic info /cmd_in -v
 ros2 topic info /tf -v
@@ -806,26 +830,25 @@ ros2 topic info /tf_static -v
 Kỳ vọng `/map` có hai subscription của `robot_hmi_map_raster`. Để có ảnh bản đồ
 thật, còn cần `Publisher count: 1` trở lên. Nếu publisher bằng `0`, HMI sẽ báo
 đang chờ dữ liệu `/map`; đừng thử khởi động worker thứ hai.
-`/odom`, `/cmd_vel` và `/gesture` cần publisher từ node nguồn tương ứng và
+`/odom` và `/gesture` cần publisher từ node nguồn tương ứng và
 subscription từ `rosbridge_websocket`. `/cmd_in` có publisher từ rosbridge; không cần message
 điều khiển khi chỉ xem. Khi map và odom khác frame, `/tf` hoặc `/tf_static`
 phải cung cấp transform `map ← odom` như mục 4.3. Nếu rosbridge chưa hiện
 trong ROS graph, kiểm Terminal R và `ROS_DOMAIN_ID`/DDS trước khi xem Navigation.
 
-Nếu vừa pull code mới và muốn kiểm phần ROS HMI trước khi mở browser, từ repo
-root với Node theo `.nvmrc` có thể chạy bộ test hiện tại:
+Kiểm mã nguồn và dữ liệu robot thật từ repo root (đã chọn Node theo `.nvmrc`):
 
 ```bash
-cd /home/vistar/projects/ROBOT_HMI
-source /home/vistar/.nvm/nvm.sh
-nvm use
-(cd backend && npm run test:unit)
-(cd frontend && node --test test/*.mjs && npm run lint -- --max-warnings=0 && VITE_ROBOT_CLIENT=remote npm run build)
-python3 -B -m unittest discover -s backend/test -p 'test_*.py' -v
+npm run lint --prefix frontend -- --max-warnings=0
+npm run build --prefix frontend
+source /opt/ros/jazzy/setup.bash
+ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live --prefix backend
 ```
 
-Các lệnh này kiểm logic `/cmd_in`, `/cmd_vel`, `/gesture`, `/map`, `/odom`, TF và frontend
-theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở mục 4–7.
+Lint/build chỉ kiểm mã nguồn. Bài test backend chỉ subscribe nguồn robot,
+không mở full runtime hay gửi lệnh. Cần rosbridge và dữ liệu `/odom`, `/map`
+thật; thiếu dữ liệu phải báo chưa kiểm chứng. Kiểm API bằng phiên đăng nhập
+thật theo [hướng dẫn test](docs/test/README.md). Test camera theo mục 5.7.
 
 ## 7. Mở và kiểm tra trên máy xem web
 
@@ -868,9 +891,9 @@ theo code; chúng không thay thế kiểm tra nguồn ROS và camera thật ở
    Nếu backend chỉ đọc bản sao đồng bộ, việc xóa trên HMI không tự xóa file
    gốc ở robot. Xem [quy tắc xóa](OPERATIONS_QUICKSTART.md#xóa-bản-đồ-khỏi-thư-mục).
    Nếu chỉ kiểm camera, bản đồ và telemetry, không bấm các nút điều khiển.
-   Bản đồ mới lưu bằng `finish_mapping` hiện mang `source=mock`;
-   đừng dùng bản đó để đối chiếu trực tiếp với SLAM ROS cho đến khi luồng lưu
-   ROS được triển khai và kiểm chứng. Trong môi trường kiểm thử được phép,
+   API `finish_mapping` và route/mission legacy hiện trả `501` vì chưa có
+   tích hợp ROS tương ứng; dùng bản đồ thật do robot ghi trong catalog.
+   Trong quy trình vận hành được phép,
    nếu thử điều khiển, bật **Bật chế độ manual**, giữ joystick hoặc W/A/S/D,
    rồi nhả: HMI phát lệnh vận tốc 0 nhưng switch vẫn bật để lái tiếp trong thời
    hạn quyền. Tắt switch để về `AUTO`; **Yêu cầu dừng** hoặc Space phát `STOP`.
@@ -960,10 +983,14 @@ lệnh điều khiển.
 | Không mở được `https://<IP>:5173` từ máy khác | IP Ubuntu, cùng mạng/route, Wi-Fi client isolation, firewall `5173/tcp`. | Chưa xét camera. |
 | `ORIGIN_FORBIDDEN` khi login | URL browser phải trùng `APP_ORIGIN=https://<IP>:5173`; restart backend sau đổi IP. | Đăng nhập. |
 | Browser báo lỗi chứng chỉ hoặc camera `NetworkError` | Kiểm chứng chỉ còn hạn/SAN đúng IP và đã tin cậy Origin `5173`. Xem DevTools: WHEP phải gọi `https://<IP>:5173/front/whep` hoặc rear; nếu vẫn gọi `:8889`, backend/Vite đang chạy cấu hình cũ. | Trước WHEP. |
-| Chỉ thấy video MP4 mẫu | Có chạy đúng `tools/run_hmi_lan.sh` với `VITE_ROBOT_CLIENT=remote` không; backend `.env` có `CAMERA_MEDIA_MODE=ros` không. | Descriptor camera. |
+| Vẫn thấy video mẫu hoặc Vite đòi MP4 | Đang chạy checkout/server/build cũ. Kiểm source ROS-only, dừng đúng Terminal A rồi chạy lại và tải lại trang; không tạo thêm demo assets. | Frontend/backend cũ. |
 | Camera WHEP `401` | Đã đăng nhập? Backend và callback media còn chạy? Grant còn hạn và đúng camera? | WHEP auth. |
 | `CAMERA_WHEP_SIGNALING: CAMERA_WHEP_HTTP_404` | Log `no stream is available on path 'front'` hoặc `rear` nghĩa là MediaMTX chưa nhận luồng RTP. Nếu cùng lúc có `i/o timeout` ở `5004/5006`, kiểm hai topic ảnh có frame mới bằng lệnh mục 4.1 và bộ đếm `sent frames` của gateway; nguồn camera đứng là nguyên nhân đã gặp trên máy này. Nếu có `bind: address already in use`, dùng `ss -ltnup` tìm MediaMTX trùng và dừng đúng bản đó. Sau khi log báo stream online, tải lại UI. | Node camera → gateway → RTP/MediaMTX. |
 | WHEP `201` nhưng ICE failed/ô đen | Candidate MediaMTX có IP LAN mới? Máy xem tới được `8189/udp`? Firewall/client isolation? | Đường video, sau signaling. |
+| Thiếu `vah264enc`/`h264parse` hoặc không truy cập GPU | Chạy installer đúng Ubuntu 24.04 amd64 rồi `hardware_h264.py`; kiểm driver Intel và quyền render device. Không dùng `gst-inspect` đơn lẻ để kết luận thiếu plugin local. | GPU/plugin. |
+| Có RTP nhưng báo VP8 hoặc video không giải mã | Dừng B/C, chạy lại cả hai với config H.264 mới rồi tải lại browser. | Codec RTP/SDP. |
+| Nguồn vẫn 30 FPS | Kiểm node đang chạy thuộc workspace nào, `fps` YAML và mặc định C++; build rồi restart đúng node. | Camera source. |
+| Test camera báo cổng bận | Dừng B/C, giữ node nguồn; test tự mở gateway riêng. | UDP 5004/5006. |
 | Front/rear không online | ROS publisher có hai topic? Gateway counter tăng? Metadata ảnh có đúng `bgr8`/640×360/frame ID? | ROS → gateway → RTP. |
 | Có publisher ảnh nhưng MediaMTX vẫn `i/o timeout` | Chạy hai lệnh `ros2 topic echo ... --once --timeout 5` ở mục 4.1. Nếu không có frame, xem log `intel_camera_node` và thiết bị USB; publisher tồn tại không đủ. Gateway `sent frames` đứng yên nghĩa là không có RTP mới cho MediaMTX. | Node camera → gateway. |
 | Navigation/Mapping báo chờ `/map` | Chạy `ros2 topic info /map -v`: phải có publisher `nav_msgs/msg/OccupancyGrid` và hai subscriber `robot_hmi_map_raster`; kiểm `ROS_DOMAIN_ID`/DDS và `ROS_MAP_ENABLED=true` nếu không thấy subscriber. | Nguồn ROS → backend. |
@@ -971,16 +998,16 @@ lệnh điều khiển.
 | Bản đồ cũ hoặc PNG lỗi | Kiểm log backend `ROS /map received`, `receivedAgeMs` trong `GET /api/ros-map` và request PNG. Web kiểm metadata khoảng mỗi giây khi tab hiển thị. MappingPage giữ ảnh đã tải trong cùng phiên; sau 3 giây không nhận message hợp lệ, cảnh báo hiện bên dưới. PNG lỗi/chưa tải xong không thay ảnh đang xem. Dừng/đổi phiên/rời trang bỏ ảnh giữ lại. | ROS worker → API → browser. |
 | Bản đồ mới chưa xuất hiện trong Navigation | Sau Dừng, chờ robot ghi xong `map.yaml` và `map.pgm`, rồi bấm **Làm mới danh sách**. Kiểm `MAP_CATALOG_ROOT`, quyền đọc thư mục và P5 PGM có đủ raster; danh mục Navigation đọc filesystem robot được mount/sync trên backend. | Robot lưu file → catalog backend. |
 | Đã gửi `/selected_map` nhưng vẫn chờ `/map` hoặc `/odom` | Kiểm `ros2 topic echo /selected_map --once`, node robot có subscriber `std_msgs/msg/String`, tên bản đồ gửi đi khớp thư mục trên robot, và nguồn `/map`/`/odom` thật. `/map` phải có lưới và hình học khớp file đã chọn; `/map` cũ không đủ để mở giao diện. Có thể bấm **Chọn điểm hiện tại** để gửi AUTO trước khi có `/odom`, rồi chờ dữ liệu. Source robot đối chiếu 13/11 đã có subscriber nhận tên; kiểm phiên bản node đang chạy theo `readme_ros.md` mục 4.2a. `sent` không phải ACK tải map. | Browser → backend → rosbridge → node robot. |
-| Bản đồ vừa lưu không khớp ROS `/map` | Navigation chỉ dùng YAML/PGM trong thư mục robot để chọn; SQL `finish_mapping` còn lưu grid mock cho route/mission legacy, không phải snapshot của `/map` thật. | Hai luồng bản đồ tách biệt. |
+| API legacy trả `501 ROS_OPERATION_NOT_SUPPORTED` | `finish_mapping`, grid SQL, route/mission chưa tích hợp ROS. Chờ robot ghi YAML/PGM rồi làm mới catalog. | Chức năng chưa hỗ trợ. |
 | X/Y/góc quay trống hoặc `/odom` báo cũ | Kiểm publisher `/odom`, Terminal R ở cổng `9090`, `ROSBRIDGE_URL` trong `backend/.env`, `ROS_DOMAIN_ID`/DDS và log kết nối rosbridge. `/odom` phải tới đều trước khi hết hạn 1500 ms. | ROS `/odom` → rosbridge → backend `/ws`. |
-| Ô vận tốc luôn 0 | Kiểm robot publish `/cmd_vel` kiểu `geometry_msgs/msg/Twist`, rosbridge subscribe đúng topic và message tới trong 1500 ms. | ROS `/cmd_vel` → rosbridge → backend. |
+| Vận tốc trống/không xác nhận đã dừng | Kiểm `/odom.twist.twist`, header stamp dương/tăng. Hiển thị hết hạn sau 1500 ms; observation control cần dưới 200 ms. Lệnh joystick 0 không chứng minh robot đã dừng. | ROS `/odom` → rosbridge → backend. |
 | Ô **Trạng thái:** cạnh camera hiện **Mất tín hiệu** | Kiểm `ros2 topic info /gesture -v`, `ros2 topic echo /gesture --once` và `ros2 topic hz /gesture` theo mục 4.5: cần publisher `std_msgs/msg/Int32` gửi đều, subscriber rosbridge, Terminal R/A cùng ROS domain và WebSocket `/ws` tới browser còn hoạt động. Quá 1000 ms không có message mới sẽ hiện nhãn này. | ROS `/gesture` → rosbridge → backend `/ws` → NavigationPage. |
 | Ô **Trạng thái:** hiện **Chưa nhận diện** dù có người trước camera | HMI đã nhận mã `5` từ `gesture_node`; kiểm camera trước và log/điều kiện nhận diện của node nguồn. Chọn Cam sau trên web không đổi nguồn cử chỉ. | `gesture_node` và camera trước. |
 | Nhả joystick làm switch manual tắt | Code mới giữ `MANUAL` và gửi vận tốc 0 khi nhả; tải lại trang và xác nhận Terminal A/Vite đang chạy code mới. Nếu tắt sau một khoảng thời gian, kiểm thời hạn quyền 15 giây, camera/trạng thái có còn mới và kết nối control còn hoạt động. Xem mục 7.2. | NavigationPage → control lease → `/cmd_in`. |
 | Rosbridge báo không biết kiểu `/cmd_in` | Build `robot_hmi_msgs` ở mục 3.2 rồi source `ROBOT_HMI/ros2_ws/install/setup.bash` trong Terminal R trước khi launch rosbridge hệ thống. | ROS interface → rosbridge. |
 | Bấm **Chọn điểm hiện tại/đích** nhưng `/cmd_in` không có gói mới | **Chọn điểm hiện tại** gửi AUTO ngay qua `POST /api/navigation/original-position/prepare`; kéo/thả gửi thêm pose qua `PUT`. **Chọn điểm đích** gửi target sau khi chọn pose. Kiểm trạng thái bên dưới nút, kết nối rosbridge và phiên mapping/mission đang active; backend vừa sửa cần khởi động lại Terminal A. | NavigationPage → API → backend → rosbridge. |
 | Có X/Y/góc quay nhưng không thấy marker trên `/map` | So `header.frame_id` của `/odom` với frame của `/map`; nếu khác, kiểm TF `map ← odom` bằng `tf2_echo`. Pose cũ hoặc nằm ngoài lưới cũng không vẽ. | TF/định vị và phạm vi bản đồ. |
-| Robot báo `Stale` hoặc health ready `503` | Đây là robot mock/chưa xác minh source; không suy ra camera hỏng nếu video vẫn chạy. | Không dùng để cho phép motor thật. |
+| Robot báo `Stale` hoặc health ready `503` | Kiểm nguồn `/odom` và kết nối rosbridge. Health ready hiện chưa phản ánh readiness phần cứng; video chạy không chứng minh ROS/control sẵn sàng. | Nguồn ROS và readiness. |
 
 Đừng giảm kiểm tra Origin, tắt TLS toàn browser, mở backend `3001` ra LAN,
 hoặc thêm STUN công cộng chỉ để che một lỗi routing trên mạng nội bộ.
@@ -1023,5 +1050,4 @@ toàn bộ `about:webrtc` chứa ICE credential.
 - [Kế hoạch Chặng 10](docs/CHANG_10_ROS_UBUNTU_TRIEN_KHAI.md)
 - [Camera node ROS](</home/vistar/projects/ros2_ws/src/camera/README.md>)
 
-Các hướng dẫn cũ về frontend mock không mô tả cấu hình LAN hiện tại; dùng
-các lệnh đã kiểm trong tài liệu này cho lần chạy camera và `/map`.
+Các báo cáo trước 18/11/2026 là lịch sử; nghiệm thu hiện hành dùng nguồn ROS thật.

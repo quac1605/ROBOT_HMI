@@ -4,7 +4,6 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
 import { fileURLToPath } from 'node:url';
-import { demoAssetsPlugin } from './tooling/demoAssetsPlugin.mjs';
 
 const target = process.env.HMI_BACKEND_URL ?? 'http://127.0.0.1:3001';
 if (!['http://127.0.0.1:3001', 'http://127.0.0.1:3002'].includes(target)) {
@@ -73,16 +72,15 @@ const proxy = () => {
   return routes;
 };
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ mode }) => {
   const clientMode = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_ROBOT_CLIENT').VITE_ROBOT_CLIENT;
-  if (command === 'build' && !['mock', 'remote'].includes(clientMode)) {
-    throw new Error('VITE_ROBOT_CLIENT phải là mock hoặc remote khi build');
+  if (clientMode && clientMode !== 'remote') {
+    throw new Error('HMI chỉ hỗ trợ VITE_ROBOT_CLIENT=remote');
   }
 
   return {
     plugins: [
       react(),
-      demoAssetsPlugin(),
       enableHttps && !https && basicSsl(),
     ].filter(Boolean),
     server: {

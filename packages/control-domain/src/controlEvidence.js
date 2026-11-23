@@ -3,7 +3,6 @@ import { StopConfirmationSchema } from '@robot-hmi/contracts/control';
 import { isZero } from './controlPolicy.js';
 
 export function isStopEvidenceForProfile(profile, confirmation) {
-    if (profile === 'mock') return confirmation?.evidenceKind === 'mock-source-observation';
     if (profile === 'hardware') return confirmation?.evidenceKind === 'robot-measured';
     return false;
 }

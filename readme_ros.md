@@ -1,18 +1,25 @@
 # ROBOT_HMI ↔ ROS 2: đầu vào, đầu ra và giao tiếp
 
-**Cập nhật 13/11/2026:** `/selected_map` gửi đúng tên bản đồ hiển thị trên UI (`std_msgs/msg/String`), ví dụ `{"data":"Phòng_B2"}`. [Quickstart](OPERATIONS_QUICKSTART.md); báo cáo audit 11–12/11 ghi hợp đồng đường dẫn cũ.
+> Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026: chỉ dùng ROS 2 thật; vận tốc đo từ `/odom.twist.twist`.
+> Camera giữ hai topic ảnh thô, nguồn 15 FPS, gateway H.264 bằng GPU Intel.
+> Xem [quickstart](OPERATIONS_QUICKSTART.md) và [camera](tools/ros-camera/README.md).
 
 Tài liệu này mô tả dữ liệu trao đổi giữa HMI (backend Node.js và web frontend) và robot chạy **ROS 2 Jazzy**: topic nào HMI nhận, topic nào HMI gửi, kiểu dữ liệu từng topic, sơ đồ hệ thống và phương thức truyền tin trên từng chặng. NavigationPage hiển thị tọa độ/hướng từ `/odom` và đặt marker lên `/map` sau khi đổi hệ tọa độ bằng TF khi cần.
 
-**Nguồn dữ liệu vận hành:** NavigationPage ở chế độ `remote` lấy danh sách bản đồ robot từ `MAP_CATALOG_ROOT` qua backend; khi người dùng xác nhận, HMI phát đúng tên bản đồ hiển thị trên UI qua `/selected_map`. Nền bản đồ vẫn đến trực tiếp từ ROS 2 `/map` qua `occupancy_map_worker.py` và API `/api/ros-map`; pose/odom đến từ `/odom` qua rosbridge rồi tới `robot.state`. HMI chỉ hiện nền khi `/map` mới có nội dung khớp YAML/PGM đã chọn và đã nhận `/odom` mới; pose cũ còn trong `robot.state` cũng được ẩn tới khi snapshot mới tới. Client `mock` chỉ dùng để phát triển và kiểm thử. Để dùng hai nguồn ROS này cần bật `ROS_MAP_ENABLED=true`, cấu hình `ROSBRIDGE_URL` và có topic tương ứng. Các phép đo bằng mock trong `OPTIMIZATION_BASELINE.md` chỉ là fixture kiểm thử, không đo ROS thực.
+**Nguồn dữ liệu vận hành:** NavigationPage ở chế độ `remote` lấy danh sách bản đồ robot từ `MAP_CATALOG_ROOT` qua backend; khi người dùng xác nhận, HMI phát đúng tên bản đồ hiển thị trên UI qua `/selected_map`. Nền bản đồ vẫn đến trực tiếp từ ROS 2 `/map` qua `occupancy_map_worker.py` và API `/api/ros-map`; pose/odom đến từ `/odom` qua rosbridge rồi tới `robot.state`. HMI chỉ hiện nền khi `/map` mới có nội dung khớp YAML/PGM đã chọn và đã nhận `/odom` mới; pose cũ còn trong `robot.state` cũng được ẩn tới khi snapshot mới tới. Frontend chỉ dùng `remote`; backend dùng `ROBOT_ADAPTER=ros`,
+`CAMERA_MEDIA_MODE=ros`, `ROS_MAP_ENABLED=true` và bắt buộc `ROSBRIDGE_URL`.
+Không có dữ liệu mô phỏng hoặc fallback khi mất nguồn.
 
-**Giới hạn lưu bản đồ:** `finish_mapping` trên backend hiện lấy snapshot từ mock adapter, nên map lịch sử mới lưu ở chế độ `remote` chưa phản ánh chắc chắn ROS `/map`. Việc chuyển luồng lưu sang snapshot ROS cần thiết kế và kiểm thử riêng; chi tiết trong `OPTIMIZATION_BASELINE.md`.
+**Giới hạn lưu bản đồ:** Dừng Mapping gửi STOP và đóng phiên HMI, không phải
+ACK đã dừng/lưu file trên robot. API `finish_mapping`, grid/activation SQL,
+route/mission legacy chưa tích hợp ROS trả `501 ROS_OPERATION_NOT_SUPPORTED`.
+Dùng YAML/PGM thật trong catalog; dữ liệu SQL lịch sử được giữ nguyên.
 
 Người đọc: nhóm làm phần robot ROS 2, và người phát triển backend/frontend của dự án. Phụ lục ở cuối (mục 10–13) dành riêng cho người viết tiếp code.
 
 File cấu hình liên quan:
 
-- [`backend/config/ros_status.yaml`](backend/config/ros_status.yaml): topic, nhịp và thời gian quá hạn của `/odom`, `/cmd_vel`.
+- [`backend/config/ros_status.yaml`](backend/config/ros_status.yaml): topic, nhịp và thời gian quá hạn của `/odom`, `/gesture`.
 - [`packages/contracts/src/cmdIn.js`](packages/contracts/src/cmdIn.js): tên topic, kiểu và schema gói `/cmd_in`.
 - [`tools/ros-map/README.md`](tools/ros-map/README.md): luồng bản đồ `/map`.
 - [`tools/ros-camera/README.md`](tools/ros-camera/README.md): cách dựng đường camera.
@@ -21,7 +28,9 @@ File cấu hình liên quan:
 
 ## 0. Nhật ký thay đổi (nhánh `codex/combine-total`)
 
-Các mục 1–13 bên dưới luôn mô tả trạng thái **hiện tại**. Mục này ghi lại từng đợt commit đã đổi gì trong hợp đồng ROS, mới nhất ở trên, để người đọc bản cũ biết phải sửa gì phía robot.
+Các mục 1–13 bên dưới mô tả trạng thái hiện tại. Mục 0 là **lịch sử**, không
+phải hướng dẫn cấu hình. Từ 18/11/2026, nguồn vận tốc `/cmd_vel` và adapter
+mô phỏng trong các đợt cũ đã bị thay bằng `/odom.twist.twist` và adapter ROS thật.
 
 ### Đợt 4 (2026-10-23 → 26): `/cmd_vel` thay `/cmd_out`, đổi cấu trúc `CmdIn` (`0eb35e2`…`2cf5753`)
 
@@ -76,10 +85,9 @@ Tên đặt theo góc nhìn của robot: `in` là robot nhận, `out` là robot 
 
 | Topic | Kiểu message ROS 2 | Thành phần HMI nhận | Dùng để |
 | --- | --- | --- | --- |
-| `/odom` | `nav_msgs/msg/Odometry` | backend `rosStatusService` qua rosbridge | Position `x`, `y` và Orientation quaternion, đổi thành góc quay `yaw` của robot |
+| `/odom` | `nav_msgs/msg/Odometry` | backend `rosStatusService` qua rosbridge | Pose `x`, `y`, quaternion → `yaw`; vận tốc đo từ `twist.twist` |
 | `/tf`, `/tf_static` | `tf2_msgs/msg/TFMessage` | backend qua rosbridge | Transform `map ← odom` để đặt pose `/odom` đúng vị trí trên `/map` |
 | `/map` | `nav_msgs/msg/OccupancyGrid` | worker `rclpy` trong backend | Lưới bản đồ ROS trên NavigationPage và MappingPage |
-| `/cmd_vel` | `geometry_msgs/msg/Twist` | backend `rosStatusService` | Lệnh vận tốc tịnh tiến và vận tốc góc từ ROS |
 | `/image_front` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera trước |
 | `/image_rear` | `sensor_msgs/msg/Image` | `tools/ros-camera/ros_camera_gateway.py` | Ảnh camera sau |
 | `/gesture` | `std_msgs/msg/Int32` | backend `rosStatusService` qua rosbridge | Cử chỉ đã lọc của `gesture_node` (team gesture), chỉ từ cam trước |
@@ -98,7 +106,7 @@ Gateway camera chỉ đọc ảnh, không publish.
 
 | Kênh | Nội dung | Lấy từ |
 | --- | --- | --- |
-| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity`, `gesture` | `/odom`, `/tf`, `/tf_static`, `/cmd_vel`, `/gesture` |
+| WebSocket `/ws`, khung `robot.state` | `rosConnected`, `pose`, `mapPose`, `poseSourceUpdateAgeMs`, `velocity`, `gesture` | `/odom`, `/tf`, `/tf_static`, `/gesture` |
 | HTTP `/api/ros-map` và ảnh PNG | Metadata, kích thước, độ phân giải, gốc tọa độ và ảnh lưới | `/map` |
 | WebRTC (qua MediaMTX) | Video camera trước/sau | `/image_front`, `/image_rear` |
 
@@ -110,7 +118,7 @@ Gateway camera chỉ đọc ảnh, không publish.
 
 ```
 ROS 2 Jazzy                       Backend HMI (cùng máy Ubuntu)          Browser LAN
-/odom, /tf, /tf_static, /cmd_vel
+/odom, /tf, /tf_static, /gesture
       └─► rosbridge_server :9090 ─► rosStatusService ── robot.state /ws ─► Navigation X/Y/yaw, marker
                                         │
                                         └─► sharedRobotState
@@ -119,12 +127,12 @@ ROS 2 Jazzy                       Backend HMI (cùng máy Ubuntu)          Brows
 /cmd_in, /selected_map ◄── rosbridge_server ◄── HMI backend ◄── các thao tác được chấp nhận
 ```
 
-Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/cmd_vel`, `/cmd_in`, `/map_name` và `/selected_map` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
+Backend làm việc với `/odom`, `/tf`, `/tf_static`, `/gesture`, `/cmd_in`, `/map_name` và `/selected_map` qua **một kết nối rosbridge duy nhất**. Worker `rclpy` đọc `/map` trực tiếp qua ROS 2 DDS, còn hai topic camera đi đường riêng: node ROS 2 đọc ảnh rồi chuyển thành video WebRTC.
 
-### 2.2 Luồng đầu vào: `/odom`, TF, `/map`, `/cmd_vel` → giao diện
+### 2.2 Luồng đầu vào: `/odom`, TF, `/map`, `/gesture` → giao diện
 
 ```
-/odom, /tf, /tf_static, /cmd_vel ──► rosbridge_server ──(op: publish)──► rosbridgeClient
+/odom, /tf, /tf_static, /gesture ──► rosbridge_server ──(op: publish)──► rosbridgeClient
                                                           │ message JSON
                                                           ▼
                            rosStatusMessages: odometryToPose(), twistToVelocity()
@@ -147,14 +155,14 @@ Trình duyệt (frontend)
   ├─ nhận quyền lái ── POST /api/control/lease ──────────┐
   ├─ joystick ── WS /ws: teleop.velocity ────────────────┤
   ├─ vị trí ban đầu ── PUT /api/navigation/original-position
-  ├─ đi đến đích ── POST /api/missions ──────────────────┤
+  ├─ chọn điểm đích ── PUT /api/navigation/target ────────┤
   └─ dừng / nhả joystick ── POST /api/control/stop ──────┤
                                            ▼
 Backend
-  controlAuthority / missionService   kiểm tra quyền lái, token, giới hạn vận tốc
+  controlAuthority / navigationService   kiểm tra điều kiện nhận lệnh
             │ ghi lệnh đã được chấp nhận
             ▼
-  mockRosAdapter ── onMotionCommand ──► cmdInService ──► rosbridgeGateway
+  rosRobotAdapter ── onMotionCommand ──► cmdInService ──► rosbridgeGateway
   controlAuthority ── onStopRequested ──────▲   (chọn mode,        │ toRosCmdIn → robot_hmi_msgs/msg/CmdIn
   controlAuthority ── onControlClaimed ─────┤    dựng gói)         │ rosbridgeClient (dùng chung)
   sharedRobotState ── onRobotState ─────────┘                      ▼
@@ -165,8 +173,8 @@ Backend
 ```
 
 1. Frontend không gửi thẳng xuống ROS. Mọi lệnh đi qua backend.
-2. `controlAuthority` và `missionService` quyết định lệnh nào được chấp nhận, rồi ghi vào adapter.
-3. Adapter báo từng lệnh đã ghi cho `cmdInService` kèm nguồn gốc: `teleop` (joystick), `mission` (bắt đầu đi đến đích, kèm danh sách đích), `cancel` (hủy nhiệm vụ) hoặc `stop` (dừng nội bộ).
+2. `controlAuthority` kiểm quyền/token/giới hạn cho lệnh joystick; service navigation kiểm điều kiện khi nhận pose/target.
+3. Adapter chuyển lệnh joystick qua `cmdInService.onMotionCommand` với origin `teleop`; service navigation gọi `setTarget`/`setOriginalPose`. Mission legacy chưa hỗ trợ ROS và trả 501.
 4. Khi có yêu cầu dừng, `controlAuthority` báo `cmdInService` **trước** khi thu hồi quyền lái, nên gói đầu tiên sau nút dừng đã là `STOP`. Yêu cầu có `keepMode: true` (nhả joystick) thì không đổi mode.
 5. Nhận quyền lái (`onControlClaimed`) chọn `manual`/`slam`; robot vào phiên tạo bản đồ (`onRobotState`) chọn `slam`.
 6. `cmdInService` dựng gói bằng `buildCmdInMessage` (đích đổi sang PoseStamped bằng `poseToPoseStamped`) rồi chuyển cho publisher.
@@ -187,7 +195,7 @@ Vì gói được dựng **sau** bước kiểm tra quyền, lệnh bị từ ch
 | `pose.pose.position.y` | m | `pose.y` |
 | `pose.pose.orientation` (`x`, `y`, `z`, `w`) | quaternion | `pose.yaw` (rad, trong khoảng (-π, π]) |
 
-- Các trường khác (`twist`, `covariance`, `child_frame_id`) được bỏ qua.
+- `twist.twist.linear.x` và `twist.twist.angular.z` cung cấp vận tốc đo (mục 3.3); covariance/child_frame_id không dùng cho ô trạng thái.
 - Quaternion được chuẩn hóa trước, rồi `yaw = atan2(2(wz + xy), 1 − 2(y² + z²))`. Frontend tự đổi sang độ.
 - Message thiếu trường, có số không hữu hạn hoặc quaternion bằng 0 bị bỏ và được đếm vào `droppedMessages`.
 - `pose` luôn giữ **tọa độ gốc của `/odom`**; ô trạng thái NavigationPage hiển thị X/Y (m), yaw (độ) và `frameId` này. Backend không gán nhầm x/y odom thành x/y của map.
@@ -198,20 +206,27 @@ Mỗi `TransformStamped` có `header.frame_id` (frame cha), `child_frame_id` (fr
 
 ROS 2 thường có frame `/odom` là `odom` và `/map` là `map`. Kiểm thực tế bằng `ros2 topic echo /odom --once`, `ros2 topic echo /map --once --qos-durability transient_local --field header.frame_id` và `ros2 run tf2_ros tf2_echo map odom`; không thay frame bằng một giá trị đoán để ép marker lên bản đồ.
 
-### 3.3 `/cmd_vel`: `geometry_msgs/msg/Twist`
+### 3.3 Vận tốc đo trong `/odom.twist.twist`
 
 | Trường ROS 2 | Đơn vị | Ánh xạ sang `robot.state` |
 | --- | --- | --- |
-| `linear.x` | m/s, dương là tiến | `velocity.linearX` |
-| `angular.z` | rad/s, dương là quay trái | `velocity.angularZ` |
+| `twist.twist.linear.x` | m/s, dương là tiến | `velocity.linearX` |
+| `twist.twist.angular.z` | rad/s, dương là quay trái | `velocity.angularZ` |
+| `header.stamp` | `sec`, `nanosec` | Phải hợp lệ, dương và tăng so với mẫu vận tốc trước |
 
-Các trường `linear.y`, `linear.z`, `angular.x`, `angular.y` được bỏ qua. Vận tốc được kiểm bằng `VelocitySchema` `{ linearX, angularZ }` (`packages/contracts/src/control.js`); giá trị không phải số hữu hạn bị bỏ.
+Vận tốc phải là số hữu hạn. HMI không subscribe `/cmd_vel` để hiển thị vận tốc;
+lệnh `/cmd_in` cũng không được dùng làm phép đo. Hai mức độ mới riêng:
 
-`/cmd_vel` là lệnh vận tốc do node điều khiển công bố; giá trị này không chứng minh vận tốc đo được từ bánh xe. Backend đưa giá trị lên `robot.state.velocity`, và hiển thị 0 nếu không có message mới trong 1500 ms.
+- `robot.state.velocity` dùng timeout pose trong config, mặc định **1500 ms**;
+  thiếu mẫu hợp lệ, quá hạn hoặc mất kết nối thì `null`, không tự trả zero.
+- `getMotionObservation()` của adapter/control chỉ trả mẫu nhận **dưới 200 ms**
+  trong cùng epoch kết nối. Mẫu còn hiển thị trên UI chưa chắc đủ mới để xác
+  nhận dừng/cho điều khiển. Thời gian này tính theo lúc backend nhận message,
+  không phải phép đo độ trễ end-to-end từ cảm biến.
 
 ### 3.4 `/map`: `nav_msgs/msg/OccupancyGrid`
 
-`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. MappingPage `remote` hiển thị `/map` live. NavigationPage `remote` chỉ hiển thị `/map` sau khi người dùng xác nhận một bản đồ từ filesystem, HMI gửi `/selected_map`, rồi nhận `/map` khớp nội dung và `/odom` mới. Snapshot SQL chỉ còn dùng cho lịch sử và các quy trình route/mission legacy; Navigation remote không liệt kê chúng.
+`header.frame_id` xác định frame bản đồ; `info.width`, `info.height`, `info.resolution`, `info.origin.position` và `info.origin.orientation` xác định phép đổi giữa tọa độ mét và ô lưới; `data` là mức chiếm dụng của từng ô. Worker `rclpy` subscribe bản đồ, tạo PNG và API metadata cho frontend. MappingPage `remote` hiển thị `/map` live. NavigationPage `remote` chỉ hiển thị `/map` sau khi người dùng xác nhận một bản đồ từ filesystem, HMI gửi `/selected_map`, rồi nhận `/map` khớp nội dung và `/odom` mới. SQL lịch sử được giữ; API snapshot/grid/route/mission legacy chưa hỗ trợ ROS trả 501, Navigation không liệt kê chúng. Ô trống `0` màu #FFFFCC, ô chưa biết `-1` màu #B0BEC5, ô `100` màu đen.
 
 MappingPage (16/11/2026) giữ PNG đã giải mã gần nhất của cùng phiên khi `/map`
 gián đoạn; sau 3 giây không có message hợp lệ thì hiện cảnh báo dưới ảnh.
@@ -231,7 +246,7 @@ map của mục 4.2a. Xem [chi tiết giữ ảnh](tools/ros-map/README.md).
 | `header.frame_id` | `camera_front_link` (cam trước), `camera_rear_link` (cam sau) |
 | QoS khi subscribe | `BEST_EFFORT`, `VOLATILE`, `depth=1` |
 
-Ảnh sai bất kỳ thuộc tính nào bị loại (fail closed). Gateway xuất 15 khung hình mỗi giây; khi nguồn nhanh hơn, chỉ ảnh mới nhất được giữ.
+Ảnh sai bất kỳ thuộc tính nào bị loại (fail closed). Nguồn RealSense và gateway cùng cấu hình 15 FPS; gateway dùng Intel VA-API H.264, tối đa 15 FPS. Hai topic vẫn là ảnh thô BGR8. Khi nguồn nhanh hơn, chỉ ảnh mới nhất được giữ. Xem [cài đặt GPU và test ảnh thật](tools/ros-camera/README.md).
 
 ### 3.6 `/gesture`: `std_msgs/msg/Int32`
 
@@ -286,11 +301,11 @@ original_poss: {header: {stamp: {sec: 1792640317, nanosec: 489000000}, frame_id:
 | --- | --- | --- |
 | `target` | `geometry_msgs/PoseStamped[]` | Các đích theo thứ tự; ở `SLAM`, `MANUAL`, `STOP` là mảng rỗng. |
 | `mode` | `string`: `SLAM` \| `MANUAL` \| `AUTO` \| `STOP` | Tạo bản đồ, lái tay, đi đến đích, dừng. So sánh với hằng `CmdIn.MODE_*`. |
-| `joystick.v_m` | `float64`, m/s | Cùng đơn vị và chiều dấu với `linear.x` của `/cmd_vel`. `AUTO`, `STOP`: luôn 0. |
-| `joystick.v_rad` | `float64`, rad/s | Cùng đơn vị và chiều dấu với `angular.z` của `/cmd_vel`. `AUTO`, `STOP`: luôn 0. |
+| `joystick.v_m` | `float64`, m/s | m/s, dương là tiến; đây là vận tốc lệnh. `AUTO`, `STOP`: luôn 0. |
+| `joystick.v_rad` | `float64`, rad/s | rad/s, dương là quay trái; đây là vận tốc lệnh. `AUTO`, `STOP`: luôn 0. |
 | `original_poss` | `geometry_msgs/PoseStamped` | Ước lượng pose ban đầu trong frame `map`; quaternion từ yaw. `header.stamp = 0` khi chưa chọn, cần bỏ qua pose mặc định này. |
 
-Mỗi phần tử `target` dựng bằng `poseToPoseStamped({ x, y, theta })` trong `packages/contracts/src/cmdIn.js`: `position.z = 0`, orientation là quaternion quay quanh trục z (`z = sin(θ/2)`, `w = cos(θ/2)`), `header.frame_id = "map"`, `header.stamp` là thời điểm bắt đầu nhiệm vụ.
+Mỗi phần tử `target` dựng bằng `poseToPoseStamped({ x, y, theta })` trong `packages/contracts/src/cmdIn.js`: `position.z = 0`, orientation là quaternion quay quanh trục z (`z = sin(θ/2)`, `w = cos(θ/2)`), `header.frame_id = "map"`, `header.stamp` được gán khi backend dựng pose gửi đi.
 
 Trong backend, `CmdInMessageSchema` kiểm tra đúng cấu trúc ROS; `target` luôn là mảng. Khi chưa chọn pose ban đầu, `original_poss` là pose gốc với timestamp 0. ROS `float64` không có `null`, nên `AUTO` gửi `v_m = v_rad = 0`.
 
@@ -310,17 +325,16 @@ Người dùng không chọn `mode` trực tiếp. Backend suy ra `mode` từ đ
 | Bấm **Chọn điểm hiện tại** | `POST /api/navigation/original-position/prepare` | `AUTO` | `[]` | `(0; 0)` |
 | Chọn pose trên bản đồ | `PUT /api/navigation/original-position` | `AUTO` | `[]` sau bước chuẩn bị | `(0; 0)` |
 | Chọn điểm đích | `PUT /api/navigation/target` | `AUTO` | PoseStamped đã chọn | `(0; 0)` |
-| Bắt đầu mission | `POST /api/missions` | `AUTO` | Các waypoint dạng PoseStamped | `(0; 0)` |
 | Dừng phiên mapping | `POST /api/mapping/stop` | `STOP` | `[]` | `(0; 0)` |
-| Yêu cầu dừng, hủy mission | Stop hoặc cancel | `STOP` | `[]` | `(0; 0)` |
+| Yêu cầu dừng | `POST /api/control/stop` | `STOP` | `[]` | `(0; 0)` |
 
-Quy tắc chuyển `mode`: lựa chọn của người dùng đổi mode; kết nối rosbridge mới đưa `/cmd_in` về `STOP`. Nhả joystick giữ mode hiện tại với joystick `(0; 0)`. Tiến độ mission mô phỏng không đổi `/cmd_in` vì không phải phản hồi của robot thật.
+Quy tắc chuyển `mode`: lựa chọn của người dùng đổi mode; kết nối rosbridge mới đưa `/cmd_in` về `STOP`. Nhả joystick giữ mode hiện tại với joystick `(0; 0)`. Không có tiến độ nhiệm vụ tự sinh; API mission legacy chưa có ROS feedback trả 501.
 
-- Bấm **Chọn điểm hiện tại** gửi ngay `AUTO` với `target=[]`, vận tốc 0 và `original_poss` trống; backend xóa đích/pose cũ. Bước khởi động này chỉ cần rosbridge, không chờ `/odom` hoặc `/map`. Khi người dùng chọn pose trên bản đồ, `PUT /api/navigation/original-position` nhận `{ "original_poss": { "x": ..., "y": ..., "theta": ... } }` (theta rad), backend chuyển sang `PoseStamped` và phát thêm gói `AUTO`. Nếu chưa có `/odom`, lần cập nhật này chỉ được phép sau bước chuẩn bị thành công. Phiên SLAM hoặc mission đang active sẽ chặn cả hai bước. Chưa nhập pose thì `POST /api/missions` trả `409 ORIGINAL_POSITION_REQUIRED`.
+- Bấm **Chọn điểm hiện tại** gửi ngay `AUTO` với `target=[]`, vận tốc 0 và `original_poss` trống; backend xóa đích/pose cũ. Bước khởi động này chỉ cần rosbridge, không chờ `/odom` hoặc `/map`. Khi người dùng chọn pose trên bản đồ, `PUT /api/navigation/original-position` nhận `{ "original_poss": { "x": ..., "y": ..., "theta": ... } }` (theta rad), backend chuyển sang `PoseStamped` và phát thêm gói `AUTO`. Nếu chưa có `/odom`, lần cập nhật này chỉ được phép sau bước chuẩn bị thành công. Phiên SLAM hoặc mission đang active sẽ chặn cả hai bước.
 - Trên robot hiện tại, gói `AUTO` đầu tiên bắt đầu localization ngay. Nếu chưa có pose mới và HMI không gửi `/map_name` cho AUTO, robot có thể dùng pose đã nhớ hoặc vị trí xuất phát của bản đồ gần nhất cho tới khi người dùng chọn pose. HMI chỉ xác nhận đã gửi tới rosbridge, chưa có ACK robot đã định vị thành công.
 - Lệnh vận tốc 0 giữ mode hiện tại. Trả quyền manual bằng switch thì backend chuyển `AUTO` sau khi ghi vận tốc 0. Hết hạn quyền lái ngoài ý định của người dùng giữ mode cùng vận tốc 0.
 - Bấm **Dừng** ở Mapping gửi `STOP` và đóng phiên HMI ngay cả khi chưa có `/odom` xác nhận. Sau đó có thể nhập tên và yêu cầu SLAM mới. Kết quả `stopDelivery=sent` chỉ cho biết gói được gửi tới rosbridge, chưa xác nhận robot đã dừng hoặc lưu map; `unavailable` nghĩa là đường gửi lệnh chưa sẵn sàng. Trên robot hiện tại, STOP có thể mất 10–20 giây để lưu; không có ID phiên/ACK nên `/odom` và `/map` không thể chứng minh phiên mới đã thay phiên cũ. Chế độ lái vẫn bị khóa cho tới khi có phản hồi dừng hợp lệ.
-- Kết thúc mission bình thường giữ `AUTO` với joystick 0; hủy mission chuyển `STOP`.
+- API tạo/hủy nhiệm vụ legacy trả `501 ROS_OPERATION_NOT_SUPPORTED`; không dùng chúng để điều khiển hoặc xác nhận đã tới đích.
 - `POST /api/control/stop` thiếu `keepMode` (hoặc `false`) luôn là người dùng chọn dừng → `stop`. Frontend chỉ gửi `keepMode: true` khi lý do dừng không phải nút dừng/phím Space (`stopOptionsForReason` trong `frontend/src/utils/controlStopAction.js`).
 - Từ lúc backend khởi động tới lệnh điều khiển đầu tiên, không có gói nào được phát.
 
@@ -336,7 +350,7 @@ Nút **Chọn điểm hiện tại** có thể gửi `AUTO` qua `/cmd_in` ngay s
 
 **Đối chiếu source robot 13/11/2026:** `goi_nhom_dien_tu/ros2_robot/nghe_cmd_in.py` đã có subscriber `/selected_map`; `on_selected` nhận tên và `map_dir_of` tìm thư mục `ban_do/<tên>`. Layout robot chuẩn `<tên>/map.yaml` khớp tên trên UI. Với layout khác như YAML ở root hoặc nhiều YAML trong một thư mục, phía robot cần ánh xạ tên UI tương ứng. Chưa kiểm chứng trên robot đang chạy. Robot hiện dùng `rtabmap.db` khi chạy localization; một thư mục chỉ có YAML và ảnh đủ để hiện trong danh sách nhưng có thể chưa đủ để chạy AUTO trên node hiện tại.
 
-PostgreSQL vẫn giữ `maps`, `map_revisions`, `map_assets` và `DATA_DIR` cho API route/mission/activation cũ và dữ liệu lịch sử. Chúng **không** là nguồn danh sách có thể chọn trên NavigationPage remote. `mapping_sessions`, jobs, users và phiên đăng nhập tiếp tục dùng SQL. Chưa có migration DROP vì `routes` và `missions` còn khóa ngoại tới `map_revisions` và có dữ liệu bản đồ cũ cần giữ.
+PostgreSQL vẫn giữ `maps`, `map_revisions`, `map_assets` và `DATA_DIR` để giữ dữ liệu lịch sử; API route/mission/activation cũ hiện trả 501. Chúng **không** là nguồn danh sách có thể chọn trên NavigationPage remote. `mapping_sessions`, jobs, users và phiên đăng nhập tiếp tục dùng SQL. Chưa có migration DROP vì `routes` và `missions` còn khóa ngoại tới `map_revisions` và có dữ liệu bản đồ cũ cần giữ.
 
 ### 4.3 Vận tốc khi lái bằng joystick
 
@@ -352,7 +366,7 @@ Giá trị 0.3 lấy từ `MANUAL_DRIVE_SPEED` trong `packages/control-domain/sr
 
 ### 4.4 `robot.state`: dữ liệu backend đẩy lên frontend
 
-Không phải topic ROS, nhưng là đích cuối của `/odom` và `/cmd_vel`. Mỗi khung WebSocket trên `/ws`:
+Không phải topic ROS, đây là trạng thái tổng hợp từ `/odom`, TF và `/gesture`. Mỗi khung WebSocket trên `/ws`:
 
 ```json
 {
@@ -374,7 +388,7 @@ Các trường trong `payload` (`packages/contracts/src/robotState.js`) liên qu
 | `mapPose` | `{ frameId, x, y, yaw }` hoặc `null` | Pose đổi sang frame `map` bằng `/tf`/`/tf_static`; `null` khi chưa đủ dữ liệu hoặc pose quá hạn |
 | `poseSourceUpdateAgeMs` | số (ms) hoặc `null` | Thời gian kể từ `/odom` cuối |
 | `poseObservationSequence` | số nguyên | Tăng với mỗi `/odom` hợp lệ; Navigation dùng để ẩn snapshot pose cũ khi đổi bản đồ |
-| `velocity` | `{ linearX, angularZ }` | `/cmd_vel`; về `0` khi `/cmd_vel` quá hạn |
+| `velocity` | `{ linearX, angularZ }` hoặc `null` | `/odom.twist.twist`; `null` khi không có mẫu hợp lệ, quá 1500 ms hoặc mất rosbridge |
 
 ---
 
@@ -388,7 +402,7 @@ Các trường trong `payload` (`packages/contracts/src/robotState.js`) liên qu
 Tin backend gửi tới rosbridge:
 
 ```jsonc
-// Đăng ký nhận /odom, TF và /cmd_vel (gửi lại sau mỗi lần nối)
+// Đăng ký nhận /odom, TF và /gesture (gửi lại sau mỗi lần nối)
 { "op": "subscribe", "id": "hmi:/odom", "topic": "/odom",
   "type": "nav_msgs/msg/Odometry", "throttle_rate": 50, "queue_length": 1 }
 { "op": "subscribe", "id": "hmi:/tf", "topic": "/tf", "type": "tf2_msgs/msg/TFMessage",
@@ -397,8 +411,8 @@ Tin backend gửi tới rosbridge:
 { "op": "subscribe", "id": "hmi:/tf_static", "topic": "/tf_static", "type": "tf2_msgs/msg/TFMessage",
   "throttle_rate": 0, "queue_length": 1,
   "qos": { "history": "keep_last", "depth": 100, "reliability": "reliable", "durability": "transient_local" } }
-{ "op": "subscribe", "id": "hmi:/cmd_vel", "topic": "/cmd_vel",
-  "type": "geometry_msgs/msg/Twist", "throttle_rate": 50, "queue_length": 1 }
+{ "op": "subscribe", "id": "hmi:/gesture", "topic": "/gesture",
+  "type": "std_msgs/msg/Int32", "throttle_rate": 0, "queue_length": 1 }
 
 // Khai báo các topic điều khiển (gửi lại sau mỗi lần nối)
 { "op": "advertise", "id": "hmi:/cmd_in", "topic": "/cmd_in", "type": "robot_hmi_msgs/msg/CmdIn" }
@@ -418,9 +432,9 @@ Tin backend gửi tới rosbridge:
 Tin rosbridge gửi về backend:
 
 ```jsonc
-{ "op": "publish", "topic": "/odom", "msg": { "header": { "frame_id": "odom" }, "pose": { "pose": { "...": "..." } } } }
+{ "op": "publish", "topic": "/odom", "msg": { "header": { "frame_id": "odom", "stamp": { "sec": 1795000000, "nanosec": 1000000 } }, "pose": { "pose": { "...": "..." } }, "twist": { "twist": { "linear": { "x": 0.2 }, "angular": { "z": 0.1 } } } } }
 { "op": "publish", "topic": "/tf", "msg": { "transforms": [{ "header": { "frame_id": "map" }, "child_frame_id": "odom", "transform": { "translation": { "x": 0, "y": 0, "z": 0 }, "rotation": { "x": 0, "y": 0, "z": 0, "w": 1 } } }] } }
-{ "op": "publish", "topic": "/cmd_vel", "msg": { "linear": { "x": 0.2 }, "angular": { "z": 0.1 } } }
+{ "op": "publish", "topic": "/gesture", "msg": { "data": 5 } }
 ```
 
 `throttle_rate: 50` nghĩa là rosbridge gửi tối đa 20 message mỗi giây cho mỗi topic. `queue_length: 1` nghĩa là chỉ giữ message mới nhất.
@@ -432,16 +446,17 @@ Tin rosbridge gửi về backend:
 | `/odom` → backend | Tối đa 20 Hz (`throttle_ms: 50`) | Quá 1500 ms: `rosConnected=false`, giữ pose cuối, tuổi pose tiếp tục tăng |
 | `/tf`, `/tf_static` → backend | Theo node định vị; `/tf` tối đa 20 Hz sau throttle của rosbridge | Thiếu transform `map ← odom` mới/hợp lệ: `mapPose=null`, không vẽ marker sai hệ tọa độ |
 | `/map` → backend | Theo SLAM hoặc `map_server` | Worker báo chờ; Navigation/Mapping không hiển thị lưới ROS mới |
-| `/cmd_vel` → backend | Tối đa 20 Hz | Quá 1500 ms: vận tốc về `(0; 0)`, vẫn online nếu `/odom` còn |
+| Vận tốc trong `/odom` → backend | Cùng subscription `/odom` | Hiển thị quá 1500 ms → `null`; control observation cần mẫu dưới 200 ms |
+| `/gesture` → backend | Theo node nguồn, không throttle | Quá 1000 ms → trạng thái mất tín hiệu |
 | backend → frontend (`robot.state`) | 10 Hz cố định (`publish_rate_hz`), kiêm heartbeat | Frontend tự báo dữ liệu cũ |
 | backend → `/cmd_in` | Chỉ khi có lệnh; khoảng 20 Hz khi giữ joystick (frontend gửi mỗi 50 ms) | Không phát định kỳ; khi không ai điều khiển, topic im lặng |
 
-Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau một khoảng thời gian, vì HMI không phát lặp lại.
+Backend không có timer phát lại lệnh. Frontend gửi lệnh đều khi đang giữ quyền điều khiển, gồm lệnh zero khi chờ; watchdog phía robot cần xử lý trường hợp mất luồng lệnh.
 
 ### 5.3 Mất và nối lại kết nối rosbridge
 
 - Client thử nối lại sau `bridge.reconnect_ms` (2000 ms) cho tới khi được.
-- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/cmd_vel`, `/tf`, `/tf_static`, `/cmd_in`, `/map_name` và `/selected_map`.
+- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/gesture`, `/tf`, `/tf_static`, `/cmd_in`, `/map_name` và `/selected_map`.
 - Gói `/cmd_in` phát trong lúc mất kết nối bị bỏ, không xếp hàng.
 - Khi bắt đầu hoặc nối lại kết nối, backend phát `STOP`, joystick `(0; 0)`, `target=[]` và xóa mode/target đang lưu trong `cmdInService`. Không phát lại lệnh `AUTO` hoặc `MANUAL` cũ; người dùng phải chọn mode hoặc gửi đích mới.
 
@@ -453,7 +468,7 @@ Robot nên tự dừng nếu không nhận được gói `MANUAL` mới sau mộ
 | `POST /api/control/lease` | HTTP JSON | Xin quyền lái (tối đa 15 giây, không tự gia hạn) |
 | `POST /api/control/stop` | HTTP JSON | Yêu cầu dừng |
 | `GET /api/navigation/maps`, `POST /api/navigation/maps/select`, `GET /api/navigation/maps/selection/:id` | HTTP JSON | Danh sách file bản đồ, gửi lựa chọn, theo dõi `/map` khớp và `/odom` mới |
-| `POST /api/missions`, `POST /api/missions/:id/cancel` | HTTP JSON | Tạo, hủy nhiệm vụ đi đến đích |
+| `POST /api/missions`, `POST /api/missions/:id/cancel` | HTTP JSON | Legacy chưa hỗ trợ ROS; trả 501 |
 
 Kênh `/ws` giới hạn 30 tin nhắn mỗi giây cho mỗi kết nối. Lái tay: mất lệnh joystick quá 300 ms thì quyền lái bị thu hồi.
 
@@ -462,7 +477,7 @@ Kênh `/ws` giới hạn 30 tin nhắn mỗi giây cho mỗi kết nối. Lái t
 | Chặng | Giao thức |
 | --- | --- |
 | Driver camera → gateway | DDS của ROS 2 (`sensor_msgs/msg/Image`) |
-| Gateway → MediaMTX | VP8 trong RTP qua UDP loopback: `127.0.0.1:5004` (trước), `127.0.0.1:5006` (sau) |
+| Gateway → MediaMTX | H.264 constrained-baseline từ Intel GPU, RTP qua UDP loopback: `127.0.0.1:5004` (trước), `127.0.0.1:5006` (sau) |
 | MediaMTX → Vite → trình duyệt | Vite chuyển tiếp WHEP vào MediaMTX HTTPS `8889` qua cùng Origin web `5173`; WebRTC media đi trực tiếp tới Ubuntu qua UDP `8189` |
 | Kiểm quyền | MediaMTX hỏi backend; backend chỉ cấp vé ngắn hạn, gắn với từng camera, cho người đã đăng nhập |
 
@@ -489,54 +504,69 @@ Lệnh cuối chạy lâu dài trong một terminal riêng, mở `ws://127.0.0.1
 
 ### 6.2 Phía backend
 
-Trong `backend/.env`:
+Trong `backend/.env`, bên cạnh DB/session/data path riêng:
 
-```
+```dotenv
+ROBOT_ADAPTER=ros
+CAMERA_MEDIA_MODE=ros
 ROSBRIDGE_URL=ws://127.0.0.1:9090
+ROS_MAP_ENABLED=true
+ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 ```
 
-- Biến này bật việc đọc `/odom`, `/cmd_vel`, `/tf`, `/tf_static` và phát `/cmd_in` trên cùng một kết nối.
-- Để trống thì backend không nối ROS và giữ hành vi mô phỏng.
-- Chỉ nhận `ws://` hoặc `wss://`; giá trị khác làm backend báo `CONFIG_VALIDATION_FAILED` khi khởi động.
-
-Muốn đổi tên topic, nhịp hoặc thời gian quá hạn của `/odom` và `/cmd_vel`, sửa `backend/config/ros_status.yaml` (sai cấu trúc thì backend báo `ROS_STATUS_SPEC_INVALID` khi khởi động). Tên, kiểu và schema của `/cmd_in` nằm trong `packages/contracts/src/cmdIn.js`.
+`ROSBRIDGE_URL` bắt buộc, chỉ nhận `ws://`/`wss://`; cấu hình sai bị từ chối
+khi khởi động. Backend nhận `/odom`, `/gesture`, TF và gửi lệnh trên cùng một
+kết nối. Worker `/map` dùng rclpy/DDS riêng, thừa hưởng ROS domain của backend.
+Sửa topic/nhịp/timeout trong `backend/config/ros_status.yaml`; cấu trúc sai báo
+`ROS_STATUS_SPEC_INVALID`. `/cmd_in` theo `packages/contracts/src/cmdIn.js`.
 
 ### 6.3 Phía frontend
 
-`frontend/.env.local` chọn chế độ client; script `tools/run_hmi_lan.sh` đặt `VITE_ROBOT_CLIENT=remote` khi chạy trên LAN:
-
-- `VITE_ROBOT_CLIENT=mock`: robot và backend giả lập trong trình duyệt; không có gì đi tới ROS.
-- `VITE_ROBOT_CLIENT=remote`: gọi backend thật qua `/api` và `/ws` (Vite proxy tới `127.0.0.1:3001`).
+`remote` là mặc định và mode duy nhất hợp lệ; có thể đặt tường minh
+`VITE_ROBOT_CLIENT=remote`. UI gọi `/api` và `/ws` qua Vite proxy. Không cần
+video demo hoặc server giả. Script `tools/run_hmi_lan.sh` chạy cả backend và
+frontend HTTPS; xem [hướng dẫn LAN](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md).
 
 ### 6.4 Phía camera
 
-Xem `tools/ros-camera/README.md`. Tóm tắt: chạy MediaMTX, chạy `ros_camera_gateway.py` sau khi `source /opt/ros/jazzy/setup.bash`, và đặt `CAMERA_MEDIA_MODE=ros`. Script `tools/run_hmi_lan.sh` đặt `CAMERA_WHEP_BASE_URL=https://<IP-Ubuntu>:5173`; Vite chuyển tiếp WHEP đến MediaMTX trên cùng máy.
+Nguồn và gateway cùng cấu hình 15 FPS, BGR8 640×360. Gateway dùng Intel
+VA-API H.264 700 kbit/s mỗi camera; hai topic ROS vẫn là ảnh thô. Cài plugin
+bằng `install_h264_runtime.sh`, kiểm `hardware_h264.py`, rồi chạy MediaMTX và
+gateway theo [camera README](tools/ros-camera/README.md). Khi đổi VP8 → H.264,
+restart cả gateway/MediaMTX và tải lại browser; build/restart camera để giảm
+FPS nguồn. Script LAN đặt WHEP cùng origin `https://<IP>:5173` qua Vite proxy.
 
 ---
 
-## 7. Kiểm tra
+## 7. Kiểm tra bằng dữ liệu thật
 
-Các lệnh `info`, `echo`, `hz` và `tf2_echo` chỉ đọc dữ liệu, phù hợp khi robot đang chạy. Những lệnh `topic pub` và script `cmdin-demo.mjs` ở cuối bảng **phát dữ liệu/lệnh ROS**; chỉ chạy trong môi trường mô phỏng cô lập, không chạy để kiểm tính năng hiển thị trên robot thật.
+Chạy các lệnh quan sát trong môi trường ROS cùng domain/DDS với robot.
+`echo`/`hz` có thể đợi dữ liệu; nhấn `Ctrl+C` khi đo xong. Không phát dữ liệu
+thử hoặc dùng script gửi lệnh để nghiệm thu việc hiển thị.
 
-| Việc | Lệnh |
+| Mục tiêu | Lệnh/đường kiểm |
 | --- | --- |
-| Xem robot có phát odometry không | `ros2 topic info /odom -v`, `ros2 topic echo /odom --once`, `ros2 topic hz /odom` |
-| Xem frame bản đồ và transform | `ros2 topic info /map -v`, `ros2 topic echo /map --once --qos-durability transient_local --field header.frame_id`, `ros2 run tf2_ros tf2_echo map odom` (nhấn `Ctrl+C` sau khi thấy transform) |
-| Xem rosbridge đã mở | `ss -lnt | grep :9090`; `ros2 topic info /odom -v` có subscription của `rosbridge_websocket` |
-| Xem backend đã nhận ROS | Mở NavigationPage: ô trạng thái hiện X/Y/yaw từ `/odom`; bản đồ ROS có marker/mũi tên khi `mapPose` hợp lệ. Kết nối browser tới backend qua `/ws` (`robot.state`). |
-| Xem lệnh vận tốc từ ROS | `ros2 topic info /cmd_vel -v`, `ros2 topic echo /cmd_vel --once`, `ros2 topic hz /cmd_vel` |
-| Xem HMI phát gì (đã source workspace interface) | `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` |
-| Giả lập robot phát `/odom` | `ros2 topic pub -r 10 /odom nav_msgs/msg/Odometry "{header: {frame_id: odom}, pose: {pose: {position: {x: 1.5, y: -0.8}, orientation: {z: 0.3827, w: 0.9239}}}}"` |
-| Giả lập robot phát `/cmd_vel` | `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, angular: {z: 0.1}}"` |
-| Phát thử chuỗi gói `/cmd_in` trên ROS domain thử nghiệm cô lập (không cần backend) | `cd backend && HMI_CMDIN_DEMO_ACK=isolated-test-robot node scripts/cmdin-demo.mjs ws://127.0.0.1:9090` |
-| Test unit (rosbridge giả, không cần ROS) | `cd backend && npm run test:unit` |
-| Test luồng trạng thái qua rosbridge thật; **có publish** trên topic `/hmi_ros_live_<pid>/...` riêng, không phát `/cmd_in` | `cd backend && ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live` |
+| Pose và vận tốc đo | `ros2 topic info /odom -v`, `ros2 topic echo /odom --once --no-arr`, `ros2 topic hz /odom` |
+| Transform bản đồ | `ros2 run tf2_ros tf2_echo map odom` (đổi frame theo nguồn thực tế) |
+| Bản đồ | `ros2 topic info /map -v`; `/api/ros-map` và PNG sau đăng nhập |
+| Cử chỉ | `ros2 topic info /gesture -v`, `ros2 topic echo /gesture --once` |
+| Kiểu lệnh | `ros2 interface show robot_hmi_msgs/msg/CmdIn`, `ros2 topic info /cmd_in -v` |
+| Camera | `hardware_h264.py` và `verify_camera_live.py` theo camera README |
 
-Sau tối ưu ngày 2026-10-29, backend unit đạt **36/36** test, Node trong `docs/test/` đạt **206/206** test và Playwright browser đạt **69/69** test trên môi trường có quyền bind loopback. Bộ test dùng mock/fake source và không chứng minh độ trễ hoặc tần suất dữ liệu ROS trên robot thật; xem `OPTIMIZATION_BASELINE.md`.
+Từ repo root, dùng Node theo `.nvmrc`:
 
-Script demo phát từng bước cách nhau 1 giây: `SLAM` và joystick tiến/nhả, kết thúc mapping về `STOP`, bật `MANUAL` để lái tiến/trái/phải/lùi/nhả, trả quyền về `AUTO`, yêu cầu `STOP`, đặt vị trí ban đầu và hai đích trong `AUTO`, rồi hủy nhiệm vụ về `STOP`. Kiểm tra bằng `ros2 topic echo /cmd_in`.
+```bash
+npm run lint --prefix frontend -- --max-warnings=0
+npm run build --prefix frontend
+source /opt/ros/jazzy/setup.bash
+ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live --prefix backend
+```
 
-Script gọi thẳng `cmdInService` và giả lập trạng thái an toàn nên không đi qua kiểm tra quyền lái. Chỉ chạy trên ROS domain thử nghiệm cô lập, không kết nối tới robot thật.
+Lint/build kiểm mã nguồn. Test backend chỉ subscribe nguồn thật, không tạo
+full runtime hoặc publish lệnh; cần `/odom` và `/map` từ robot để đạt.
+Test API frontend cần `HMI_LIVE_URL` và `HMI_LIVE_STORAGE_STATE` của phiên
+đăng nhập thật; xem [hướng dẫn test](docs/test/README.md). Các kết quả
+mock/fixture trong báo cáo trước 18/11/2026 không phải nghiệm thu ROS hiện tại.
 
 ### 7.1 Xử lý sự cố `/cmd_in`
 
@@ -544,7 +574,7 @@ Script gọi thẳng `cmdInService` và giả lập trạng thái an toàn nên 
 | --- | --- | --- |
 | `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` báo `The passed message type is invalid` | Terminal chưa source workspace (chỉ source `/opt/ros/jazzy`) | `source <thư mục repo>/ros2_ws/install/setup.bash` sau khi source ROS |
 | Echo chạy nhưng không nhận gói nào, `ros2 topic info /cmd_in` báo `Publisher count: 0` | rosbridge chạy trong terminal chưa source workspace nên từ chối advertise kiểu `CmdIn` | Tắt rosbridge, source cả `/opt/ros/jazzy/setup.bash` và `ros2_ws/install/setup.bash`, chạy lại rosbridge |
-| Vẫn không có gói dù rosbridge đã đúng | Chưa có thao tác nào: backend chỉ phát khi có lệnh (bấm dừng, nhận quyền lái, bắt đầu nhiệm vụ…) | Chỉ trong ROS domain thử nghiệm cô lập, chạy `HMI_CMDIN_DEMO_ACK=isolated-test-robot node scripts/cmdin-demo.mjs`; hoặc thao tác trên giao diện / gọi `POST /api/control/stop` |
+| Không có gói mới sau khi đã kết nối | Backend chỉ gửi khi có lệnh được chấp nhận; xem web thụ động không tạo lệnh | Đối chiếu log và thao tác vận hành thực tế; không dùng script phát thử để kiểm hiển thị |
 | `Unable to start server: [Errno 98] Address already in use` khi mở rosbridge | Còn một rosbridge khác giữ cổng 9090 | `ss -ltnp \| grep 9090` để tìm PID, tắt tiến trình đó rồi chạy lại |
 | Sửa file `.msg` nhưng robot/echo vẫn thấy cấu trúc cũ | Chưa build lại | `colcon build --packages-select robot_hmi_msgs`, rồi khởi động lại rosbridge và node robot |
 
@@ -593,10 +623,10 @@ if __name__ == '__main__':
 
 ## 9. Lưu ý khi dùng với robot thật
 
-- **Nhả joystick không đổi mode.** Frontend gọi `POST /api/control/stop` với `keepMode: true`, nên `/cmd_in` giữ `SLAM`/`MANUAL` với joystick `(0; 0)`. Nút "Yêu cầu dừng", phím Space, dừng mapping và hủy nhiệm vụ phát `STOP`.
-- **Ở `AUTO`, joystick luôn là `(0; 0)`; robot tự đi theo `target`.** Tiến trình nhiệm vụ trong backend hiện là mô phỏng; vận tốc mô phỏng không được đưa xuống robot.
-- **HMI không dùng hai cờ E-stop và motion inhibit để xét quyền gửi `/cmd_in`.** Robot chịu trách nhiệm E-stop vật lý và quyết định thực thi lệnh. HMI vẫn yêu cầu ROS còn mới, đúng mode/lease, và khóa thao tác khi đang dừng hoặc gặp lỗi. Camera còn mới vẫn là điều kiện cho manual. `ROBOT_ADAPTER=mock` nên kết quả navigation/mapping trên UI chưa phải xác nhận từ robot thật.
-- **Định dạng `/cmd_in` chưa được nhóm robot xác nhận** (mục 13.4).
+- **Nhả joystick không đổi mode.** Frontend gọi `POST /api/control/stop` với `keepMode: true`, nên `/cmd_in` giữ `SLAM`/`MANUAL` với joystick `(0; 0)`. Nút "Yêu cầu dừng", phím Space và dừng mapping phát `STOP`.
+- **Ở `AUTO`, joystick luôn là `(0; 0)`; robot tự đi theo `target`.** HMI chưa nhận action feedback/ACK để xác nhận nhiệm vụ hoàn tất; API mission legacy trả 501.
+- **HMI không dùng hai cờ E-stop và motion inhibit để xét quyền gửi `/cmd_in`.** Robot chịu trách nhiệm E-stop vật lý và quyết định thực thi lệnh. HMI vẫn yêu cầu ROS còn mới, đúng mode/lease, và khóa thao tác khi đang dừng hoặc gặp lỗi. Camera còn mới vẫn là điều kiện cho manual. Adapter ROS chỉ quan sát dữ liệu đo; gửi lệnh thành công không phải ACK thực thi/lưu map.
+- Robot và rosbridge cần build cùng bản `robot_hmi_msgs`; việc nhận lệnh phải đối chiếu listener robot thực tế (mục 13).
 
 ---
 
@@ -615,20 +645,18 @@ if __name__ == '__main__':
 | `frontend/src/components/navigation/RosNavigationWorkspace.jsx`, `frontend/src/utils/rosMapPose.js` | Chọn pose đúng frame, kiểm độ mới/phạm vi lưới và hiển thị marker/hướng trên bản đồ ROS. |
 | `backend/src/services/cmdInService.js` | Chọn `mode` và dựng gói `/cmd_in`. |
 | `backend/src/ros/rosbridgeGateway.js` | Một điểm kết nối cho `/cmd_in`, `/map_name` và các topic trạng thái; gửi `STOP` với target rỗng mỗi khi rosbridge nối lại. |
-| `backend/src/ros/mockRosAdapter.js` | Hook `onMotionCommand({ origin, velocity, poses? })` sau mỗi lệnh đã ghi. |
+| `backend/src/ros/rosRobotAdapter.js` | Gửi lệnh qua `cmdInService`; nhận observation thật từ `/odom.twist.twist`, không mô phỏng chuyển động. |
 | `packages/control-domain/src/controlAuthority.js` | Hook `onStopRequested()` ở đầu mỗi lần dừng. |
-| `backend/src/runtime.js` | Tạo một client rosbridge khi có `ROSBRIDGE_URL`, nối các phần trên với nhau. |
+| `backend/src/runtime.js` | Tạo một client rosbridge từ `ROSBRIDGE_URL` bắt buộc, nối các phần trên với nhau. |
 | `backend/src/config.js` | Biến `ROSBRIDGE_URL`. |
 | `packages/contracts/src/cmdIn.js` | `CMD_IN_TOPIC`, `CMD_IN_ROS_TYPE`, `CmdInMessageSchema`, `buildCmdInMessage`, `poseToPoseStamped`, `yawToQuaternion`, `toRosCmdIn`. |
 | `ros2_ws/src/robot_hmi_msgs/` | Gói interface ROS 2: `CmdIn.msg`, `Joystick.msg`. |
 | `backend/src/routes/navigationRouter.js` | `GET`/`PUT /api/navigation/original-position`, `PUT /api/navigation/target`. |
-| `frontend/src/components/navigation/OriginalPositionDialog.jsx` | Hộp thoại nhập vị trí ban đầu, bật khi bấm "Bắt đầu" lần đầu. |
-| `packages/contracts/src/control.js` | `VelocitySchema`, kiểu vận tốc dùng chung cho `/cmd_vel` và `/cmd_in`. |
+| `packages/contracts/src/control.js` | `VelocitySchema`, schema vận tốc đo `/odom.twist.twist` và lệnh `/cmd_in`; hai nguồn được giữ riêng. |
 | `packages/contracts/src/robotState.js` | `RobotStateSchema`. |
-| `tools/ros-camera/ros_camera_gateway.py` | Node ROS 2 đọc ảnh camera, mã hóa VP8/RTP. |
-| `backend/test/cmdIn.test.mjs`, `backend/test/rosStatus.test.mjs`, `backend/test/rosTfTransforms.test.mjs`, `backend/test/rosMapService.test.mjs` | Test unit (`npm run test:unit`). |
-| `backend/test/rosStatus.live.test.mjs` | Test với ROS 2 thật (`npm run test:ros-live`). |
-| `backend/scripts/cmdin-demo.mjs` | Phát thử chuỗi gói `/cmd_in`. |
+| `tools/ros-camera/ros_camera_gateway.py` | Node ROS 2 đọc ảnh camera, mã hóa H.264/RTP bằng Intel VA-API. |
+| `backend/test/rosStatus.live.test.mjs` | Test chỉ đọc ROS 2 thật (`npm run test:ros-live`). |
+| `tools/ros-camera/hardware_h264.py`, `tools/ros-camera/verify_camera_live.py` | Preflight GPU/plugin, pipeline H.264 và test hai camera thật. |
 
 ### 10.1 Sự kiện nào gọi hàm nào
 
@@ -637,20 +665,15 @@ if __name__ == '__main__':
 | Lệnh joystick hợp lệ | `core.send` gọi `setVelocity`, rồi `adapter.writeCommand(velocity)` | `controlLeaseCore.js`, `controlAuthority.js` |
 | Thu hồi quyền lái (trả, hết hạn, watchdog) | `revoke` gọi `setVelocity(ZERO)`, rồi `adapter.writeCommand` | `controlLeaseCore.js` |
 | Yêu cầu dừng | `performStop` gọi `onStopRequested()` trước, sau đó thu hồi quyền lái và ghi 0 | `controlAuthority.js` |
-| Bắt đầu nhiệm vụ | `adapter.beginMission(missionId, poses)` | `missionService.js` |
 | Vào phiên tạo bản đồ | `sharedRobotState` đổi sang mode `mapping`, gọi `cmdInService.onRobotState` | `runtime.js` |
-| Mỗi bước nhiệm vụ mô phỏng | `adapter.writeMissionVelocity(handle, velocity)` | `missionService.js` |
-| Kết thúc nhiệm vụ | `adapter.finishMission(handle)` gọi `ensureStopped()` (origin `stop`) | `missionService.js` |
-| Hủy nhiệm vụ | `adapter.cancelMission(handle)` báo origin `cancel` → mode `STOP` | `missionService.js` |
 | Tắt server, lỗi database | `adapter.ensureStopped()` | `backend/src/server.js` |
 
-Adapter gọi `onMotionCommand({ origin, velocity })` với `origin` là:
+`rosRobotAdapter.writeCommand()` chuyển lệnh qua `onMotionCommand` với origin
+`teleop`, lưu revision lệnh cục bộ; `ensureStopped()` cũng ghi lệnh zero qua
+đường này. Mode STOP do `cmdInService` chọn qua hook yêu cầu dừng. Observation
+đo đến độc lập từ `/odom`; revision nhận cục bộ không phải ACK của robot.
 
-- `teleop`: từ `writeCommand` (đường quyền lái, gồm cả lệnh 0 của `controlAuthority`).
-- `mission`: từ `beginMission` và `writeMissionVelocity`.
-- `stop`: từ `ensureStopped`.
-
-`cmdInService` nhận `setMode()`, `setTarget()`, `setOriginalPose()`, `onMotionCommand()` và `onRobotState()`, đều nối trong `runtime.js`. Service nhận danh sách `publishers`, mỗi phần tử có `publish(message)` và tùy chọn `dispose()`. Muốn gửi gói qua đường khác (MQTT, UDP, serial…) thì viết publisher mới và thêm vào danh sách trong `runtime.js`; không cần sửa service.
+`cmdInService` nhận `selectMode()`, `setTarget()`, `setOriginalPose()`, `onMotionCommand()` và `onRobotState()`, đều nối trong `runtime.js`. Service nhận danh sách `publishers`, mỗi phần tử có `publish(message)` và tùy chọn `dispose()`. Muốn gửi gói qua đường khác (MQTT, UDP, serial…) thì viết publisher mới và thêm vào danh sách trong `runtime.js`; không cần sửa service.
 
 ## 11. Quyết định thiết kế và lý do
 
@@ -661,10 +684,10 @@ Các quyết định dưới đây là có chủ ý. Nếu cần đổi, hãy đ
 - **`STOP` được báo trước khi thu hồi quyền lái.** Nếu báo muộn hơn, lệnh 0 do việc thu hồi sinh ra sẽ đi ra với `mode` cũ trước gói `STOP`.
 - **`STOP` được giữ qua các lệnh vận tốc 0.** Lệnh 0 ngay sau yêu cầu dừng không đổi `mode` về `MANUAL`/`SLAM`.
 - **`SLAM` chỉ phát lúc robot mới vào mode `mapping`.** `robot.state` cập nhật liên tục trong phiên; nếu phát mỗi lần thì sẽ kéo `STOP` về `SLAM`.
-- **Ở `AUTO`, vận tốc luôn là 0.** `missionService` ghi vận tốc mô phỏng `(0.3; 0.05)` để giả lập chuyển động; đưa xuống robot thật sẽ làm robot chạy sai.
+- **Ở `AUTO`, joystick luôn là 0.** Robot xử lý `target`; HMI không tạo vận tốc hoặc tiến độ nhiệm vụ giả.
 - **Gói chỉ phát khi có lệnh.** Không có timer phát định kỳ; nhịp 50 ms của frontend đã tạo dòng gói đều khi giữ joystick.
 - **`/cmd_in` là message riêng `robot_hmi_msgs/msg/CmdIn`.** Một gói chứa `target`, `mode`, `joystick`, `original_poss`. Robot và rosbridge phải source cùng bản interface sau khi build.
-- **Dùng chung kiểu vận tốc với `/cmd_vel`.** `joystick` được dựng từ `VelocitySchema` qua một hàm `buildCmdInMessage` duy nhất, bảo đảm hai chiều khớp đơn vị và dấu.
+- **Tách vận tốc lệnh và vận tốc đo.** `joystick` được dựng qua `buildCmdInMessage`; observation lấy từ `/odom.twist.twist`, không từ lệnh vừa gửi.
 - **Mode đổi theo thao tác.** Nhả joystick giữ mode với vận tốc 0; tắt switch manual chuyển `AUTO`; kết thúc mapping chuyển `STOP`.
 - **Một kết nối rosbridge dùng chung.** Ít tài nguyên hơn, một biến cấu hình, một chỗ xử lý nối lại. Chọn rosbridge vì `rosbridge_server` có sẵn trên ROS 2 và không cần build module native như `rclnodejs`.
 - **Không xếp hàng lệnh lúc mất kết nối.** Mỗi kết nối mới bắt đầu bằng `STOP`, không phát lại đích hoặc vận tốc cũ.
@@ -682,13 +705,15 @@ Các quyết định dưới đây là có chủ ý. Nếu cần đổi, hãy đ
 
 ## 13. Việc còn mở
 
-Xếp theo mức ảnh hưởng tới việc dùng với robot thật.
-
-1. **Trạng thái vận hành của robot thật vẫn chưa được HMI xác nhận.** HMI chỉ gửi `/cmd_in`; E-stop vật lý và chấp nhận lệnh thuộc robot. `ROBOT_ADAPTER` còn khóa `mock`, nên tiến độ mission/mapping trên UI là mô phỏng, chưa phải phản hồi điều hướng thật. Cần thống nhất topic phản hồi hoặc ACK với nhóm robot trước khi coi mission trên UI là hoàn thành thực tế.
-2. **Đã xử lý: nhả joystick không còn phát `stop`.** `RequestStopRequestSchema` có trường tùy chọn `keepMode`; `controlAuthority` chuyển request vào `onStopRequested(request)`, và `runtime.js` chỉ gọi `cmdInService.emergencyStop()` khi không có `keepMode`. Nhận quyền lái gọi hook `onControlClaimed(context)` → `cmdInService.selectMode()`.
-3. **`target` đã có (mảng PoseStamped ở mode `AUTO`), nhưng nhiệm vụ trong backend vẫn mô phỏng.** Backend chưa đọc kết quả điều hướng thật từ robot; tiến trình, `pose` khi chạy nhiệm vụ và trạng thái `succeeded` vẫn do `missionService` tự sinh. Vị trí ban đầu (`original_poss`) chỉ giữ trong bộ nhớ backend, khởi động lại thì phải nhập lại.
-4. **Chưa thống nhất định dạng `/cmd_in` với nhóm robot:** kiểu `robot_hmi_msgs/msg/CmdIn`, tên trường, giá trị `mode`, cách robot xử lý `stop` (có khóa lại không, mở khóa bằng gì). Robot phải build cùng bản `robot_hmi_msgs`; lệch định nghĩa `.msg` thì rosbridge và robot không nói chuyện được với nhau.
-5. **Không phát định kỳ.** Nếu robot cần nhận gói đều đặn để biết HMI còn sống, thêm timer trong `cmdInService` phát lại gói gần nhất; không được phát lại một vận tốc khác 0 đã cũ.
-6. **Quyền lái loại `manual` (không phải `mapping`) có giới hạn khác:** 0.2 m/s và 0.5 rad/s, không ép bốn hướng cố định. Giao diện hiện chỉ dùng loại `mapping`.
-7. **Phát hiện người và cử chỉ chưa có nguồn dữ liệu.** Giao diện đã có ô hiển thị trong khung camera ở `/navigation` (`NavigationCameraPanel.jsx`), nhưng chưa có topic nào cung cấp kết quả.
-8. **Chưa chạy end-to-end với backend đầy đủ** (cần PostgreSQL và `backend/.env`), nên đường từ giao diện web tới `/cmd_in` mới được kiểm gián tiếp qua test unit.
+1. Cần contract ACK/action feedback từ robot để xác nhận đã nhận/thực thi lệnh,
+   dừng/lưu map và kết quả điều hướng. Gửi thành công không đồng nghĩa hoàn tất;
+   API snapshot/grid/route/mission legacy chưa tích hợp ROS trả 501.
+2. C + D đã kiểm bằng hai camera thật ở 15 FPS và GPU H.264. Chưa kiểm cùng
+   SLAM, `/odom`, browser/LAN; cần đo tần số/độ trễ odom tại motion planner và
+   CPU khi toàn stack chạy. Xem [VALIDATION.md](tools/ros-camera/VALIDATION.md).
+3. Pipeline GPU và installer local đã kiểm trên Ubuntu 24.04 amd64/Intel;
+   NVIDIA/Jetson/ARM64 cần triển khai và nghiệm thu riêng.
+4. `/api/health/ready` chưa phản ánh readiness thực tế; dùng dữ liệu ROS, trạng
+   thái kết nối và kiểm chứng UI. Thiếu nguồn phải báo chưa kiểm chứng.
+5. Bản `robot_hmi_msgs` phải thống nhất giữa bridge và robot. Cử chỉ cần node
+   thật publish `/gesture`; khi thiếu tín hiệu UI không tạo mã giả.

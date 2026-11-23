@@ -11,7 +11,6 @@ import {
 } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext.js';
-import { robotClient } from '../clients/index.js';
 
 const allowedDestinations = new Set(['/mapping', '/navigation', '/gesture']);
 
@@ -87,9 +86,7 @@ export default function LoginPage() {
                                 </Typography>
                             </Box>
 
-                            {robotClient.kind === 'mock' && <Alert severity="info">
-                                Tài khoản demo: <strong>admin</strong> / Mật khẩu: <strong>demo-only</strong>
-                            </Alert>}
+
 
                             {error && <Alert severity="error">{error}</Alert>}
 

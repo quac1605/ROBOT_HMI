@@ -1,114 +1,174 @@
-# ROS 2 camera gateway (read-only)
+# Camera ROS 2: nguồn 15 FPS và H.264 bằng GPU Intel
 
-**Audit 2026-11-12:** [Operations quickstart](../../OPERATIONS_QUICKSTART.md) and [measured results](../../OPTIMIZATION_BASELINE.md). WHEP cleanup now deletes a same-origin session even when POST returns its Location after the viewer closed, and stops late tracks. Mock browser tests cover camera switching and unmount/logout paths; live LAN/ICE remains a deployment check.
+Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026 — phương án **C + D**. Gateway chỉ đọc dữ liệu camera thật.
+Hướng dẫn chạy đầy đủ web, DB, rosbridge và HTTPS:
+[khởi động LAN](../../HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md).
+Kết quả đã đo và giới hạn nghiệm thu: [VALIDATION.md](VALIDATION.md).
 
-`ros_camera_gateway.py` subscribes `/image_front` and `/image_rear` with
-`BEST_EFFORT` QoS, checks `bgr8`/640×360/stride/frame ID, and keeps only the
-latest frame per camera. Two GStreamer child processes encode VP8/RTP for local
-MediaMTX. This gateway never publishes ROS commands. The camera gateway itself sends no commands. Backend `ROBOT_ADAPTER=mock` does not disable the separate `/cmd_in` rosbridge publisher.
+## 1. Luồng dữ liệu và cấu hình hiện hành
 
-## Local startup
-
-Prerequisites: ROS 2 Jazzy and the camera node already running, GStreamer
-plugins `rawvideoparse`, `videoconvert`, `vp8enc`, `rtpvp8pay`, the Stage 9
-PostgreSQL database/user, and Node from the repository `.nvmrc`. This camera recipe assumes all four services run on the **same Ubuntu machine**. A remote backend needs separately configured map paths/mounts; do not infer shared filesystems from ROS connectivity.
-
-From `/home/vistar/projects/ROBOT_HMI`, once:
-
-```bash
-bash tools/ros-camera/install_mediamtx.sh
-bash tools/ros-camera/create_dev_cert.sh
+```text
+Hai RealSense capture 640×360 BGR8 @ 15 FPS
+  → /image_front, /image_rear (sensor_msgs/msg/Image)
+  → ros_camera_gateway.py → hai encoder Intel VA-API H.264
+  → RTP loopback 5004/5006 → MediaMTX → WHEP/WebRTC → UI
 ```
 
-The installer pins MediaMTX v1.21.2 and checks the downloaded archive SHA-256.
-The binary and development TLS private key live in Git-ignored directories.
-The certificate script refuses to overwrite an existing key.
+| Thành phần | Cấu hình |
+| --- | --- |
+| Topic ROS | `/image_front`, `/image_rear`; vẫn là ảnh thô BGR8, không đổi tên hoặc kiểu |
+| Ảnh | `encoding=bgr8`, 640×360, `step=1920` |
+| Frame ID | `camera_front_link`, `camera_rear_link` |
+| Subscription gateway | `BEST_EFFORT`, `VOLATILE`, `depth=1`; chỉ giữ frame mới nhất mỗi camera |
+| FPS | Nguồn RealSense **15 FPS**, gateway tối đa **15 FPS** mỗi camera |
+| Encoder | `vah264enc`, **700 kbit/s mỗi camera**, CBR, constrained-baseline, không B-frame |
+| Keyframe/RTP | IDR mỗi 15 frame, SPS/PPS cùng IDR; `h264parse` → `rtph264pay`, PT 96, MTU 1200 |
+| MediaMTX | SDP `H264/90000`, `packetization-mode=1`; front UDP 5004, rear UDP 5006 |
+| UI | WebRTC tự thương lượng H.264; đường WHEP và camera grant giữ nguyên |
 
-The checkout does not include `backend/.env`. Create it before starting the
-backend (the copy command leaves an existing file untouched):
+FPS giảm ngay tại capture RealSense. Hai topic và cả hai encoder vẫn hoạt động
+khi chưa có người xem. CPU còn xử lý ROS, copy ảnh và đổi BGR sang NV12; mã hóa
+H.264 được chuyển sang GPU. Không có encoder CPU dự phòng: thiếu GPU/plugin
+làm khởi động thất bại; encoder chết làm gateway thoát báo lỗi và dọn child.
+Gateway không publish ROS hoặc gửi lệnh robot.
+
+## 2. Build và khởi động nguồn camera
+
+Source camera nằm ở workspace **riêng**:
+`/home/vistar/projects/ros2_ws/src/camera`. Khi bàn giao máy mới, phải mang cả
+thay đổi workspace này; cập nhật riêng repository HMI không đổi FPS nguồn.
+
+`config/camera_params.yaml` và mặc định C++/header đều đặt `fps=15`; profile
+RealSense nhận giá trị này. Kiểm serial thật, vị trí trước/sau và profile hỗ trợ.
+Dừng node cũ ở terminal sở hữu trước khi chạy lại, không mở driver thứ hai.
 
 ```bash
-cd /home/vistar/projects/ROBOT_HMI/backend
-test -e .env || cp .env.example .env
-chmod 600 .env
+source /opt/ros/jazzy/setup.bash
+cd /home/vistar/projects/ros2_ws
+colcon build --packages-select camera --symlink-install --executor sequential \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
+source install/setup.bash
+ros2 launch camera camera.launch.py
 ```
 
-Edit it locally. Set `DATABASE_URL` for your existing **development** database,
-a distinct 64–128-character hex `SESSION_SECRET` (generate locally with
-`openssl rand -hex 32`) and an absolute `DATA_DIR`. Do not paste secrets into
-chat or use `backend/.env.test` for the Web Application. No new migration is
-required for camera streaming. Then set these values in that same file:
+Sau sửa YAML cần restart node; sau sửa mặc định C++ cần build rồi restart,
+kể cả khi dùng `ros2 run camera intel_camera_node`. Hai topic phải có frame
+mới đúng metadata, không chỉ có publisher đăng ký trong ROS graph.
+
+## 3. Cài GPU/plugin và kiểm tra trước khi chạy
+
+Đã kiểm trên Ubuntu 24.04 **amd64**, ROS Jazzy và Intel GPU với driver iHD/i915.
+Tài khoản chạy gateway cần đọc/ghi được `/dev/dri/renderD*`; driver phải hỗ trợ
+H.264 constrained-baseline. Pipeline này chưa hỗ trợ NVIDIA/Jetson hoặc máy
+không có GPU Intel phù hợp.
+
+GStreamer cơ bản cần `gstreamer1.0-tools`, `gstreamer1.0-plugins-base`,
+`gstreamer1.0-plugins-good`. Nếu chưa có, cài bằng APT. Các plugin VA/H.264
+còn thiếu có thể cài riêng trong project:
+
+```bash
+cd /home/vistar/projects/ROBOT_HMI
+bash tools/ros-camera/install_h264_runtime.sh
+python3 tools/ros-camera/hardware_h264.py
+```
+
+Installer không cần sudo, tải gói từ APT Ubuntu đã cấu hình, giải nén vào
+`tools/ros-camera/.local/h264-runtime`, ghi phiên bản/hash và chỉ đăng ký
+plugin VA/H.264 cần dùng. Nó dùng driver hệ thống đã có, không cài driver hoặc
+đổi quyền GPU. Runtime không có sau clone và không bị ghi đè nếu đã tồn tại.
+Gateway tự dùng runtime này cho tiến trình GStreamer con; nếu không có thì
+dùng plugin hệ thống. Không cần export thư viện local vào toàn bộ shell ROS.
+Sau nâng cấp OS/GStreamer, kiểm lại tương thích runtime với hệ thống.
+
+`hardware_h264.py` kiểm GPU/plugin và tự nạp runtime local. Chỉ dùng
+`gst-inspect-1.0 vah264enc` ở shell thường có thể bỏ sót plugin local.
+Preflight không chạy frame; phải dùng ảnh thật để nghiệm thu mã hóa.
+
+## 4. Chạy gateway và MediaMTX cùng web LAN
+
+Chuẩn bị một lần: MediaMTX bằng `bash tools/ros-camera/install_mediamtx.sh`,
+chứng chỉ đúng IP bằng `create_lan_dev_cert.sh` theo hướng dẫn LAN. Installer
+ghim MediaMTX v1.21.2 và kiểm SHA-256. Binary, runtime GPU và TLS key ở ngoài Git.
+
+Backend cần `.env` riêng, DB và tài khoản thật đã tạo. Các giá trị bắt buộc:
 
 ```dotenv
-NODE_ENV=development
-HOST=127.0.0.1
-PORT=3001
-APP_ORIGIN=https://127.0.0.1:5173
-ROBOT_ADAPTER=mock
+ROBOT_ADAPTER=ros
 CAMERA_MEDIA_MODE=ros
-CAMERA_WHEP_BASE_URL=https://127.0.0.1:8889
-TRUST_LOOPBACK_PROXY=false
+ROSBRIDGE_URL=ws://127.0.0.1:9090
+ROS_MAP_ENABLED=true
+ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 ```
 
-Run these in **four separate terminals**, after confirming that the existing
-ROS camera node publishes both topics. Do not launch a second camera driver.
+Đặt cùng `ROS_DOMAIN_ID`/RMW/DDS với robot ở các terminal. Khởi động theo
+thứ tự **nguồn camera → rosbridge → backend/frontend → MediaMTX → gateway**;
+xem [các terminal S/R/A/B/C](../../HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#5-khởi-động-theo-thứ-tự-tối-đa-năm-terminal)
+để cài DB, tài khoản và chạy web. Không mở thêm instance đã có.
+
+Terminal MediaMTX:
 
 ```bash
-# Terminal 1: backend, from repository root
-nvm use
-node --env-file=backend/.env backend/src/server.js
-```
-
-```bash
-# Terminal 2: media server, from repository root
+cd /home/vistar/projects/ROBOT_HMI
+export HMI_LAN_IP=10.1.10.32  # thay bằng IP LAN thực tế đã gán trên máy
 bash tools/ros-camera/run_mediamtx.sh
 ```
 
+Terminal gateway:
+
 ```bash
-# Terminal 3: ROS subscriber and encoders, from repository root
+cd /home/vistar/projects/ROBOT_HMI
 source /opt/ros/jazzy/setup.bash
 source /home/vistar/projects/ros2_ws/install/setup.bash
 python3 -u tools/ros-camera/ros_camera_gateway.py
 ```
 
+Gateway báo Intel VA-API H.264 và bộ đếm `sent frames` tăng mỗi 10 giây.
+MediaMTX phải báo cả front/rear `stream is available and online, 1 track (H264)`.
+Browser LAN vào `https://<IP>:5173/login`, đăng nhập tài khoản HMI thật;
+WHEP qua Vite cùng origin 5173, video qua UDP 8189. Kiểm Cam trước/Cam sau
+trên Navigation và Mapping, frame chuyển động, WHEP POST trả 201 và ICE có
+candidate pair hoạt động. Không chia sẻ cookie, grant hoặc SDP chứa credential.
+
+**Nâng cấp từ VP8:** build/restart node nguồn 15 FPS; dừng rồi chạy lại **cả
+gateway và MediaMTX** bằng source/config H.264, sau đó tải lại browser.
+Nếu backend/config ROS-only cũng đổi, restart backend/frontend. Không cần
+migration DB mới chỉ để áp dụng C + D.
+
+## 5. Kiểm chứng với hai camera thật
+
+Giữ node camera chạy; **dừng gateway và MediaMTX** để trống UDP 5004/5006.
+Chạy từ repo HMI, cùng ROS domain:
+
 ```bash
-# Terminal 4: frontend, start from repository root
-nvm use
-cd frontend
-HTTPS=true VITE_ROBOT_CLIENT=remote HMI_BACKEND_URL=http://127.0.0.1:3001 \
-  npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+cd /home/vistar/projects/ROBOT_HMI
+source /opt/ros/jazzy/setup.bash
+python3 tools/ros-camera/verify_camera_live.py --seconds 15
 ```
 
-In the browser, visit `https://127.0.0.1:8889/` once to accept the
-**development** media certificate (the root page may return 404). Then visit
-`https://127.0.0.1:5173/login` **exactly**, accept the Vite development
-certificate, and log in using an existing HMI account. `localhost` is a
-different Origin and the backend will reject its login with `ORIGIN_FORBIDDEN`
-while `APP_ORIGIN` is set to `https://127.0.0.1:5173`. Both Navigation and Mapping should show
-`Camera ROS trực tiếp`; select **Cam trước** and **Cam sau** and check that the
-video moves. The gateway logs per-camera frame counters every 10 seconds.
-The backend gives a short-lived, camera-bound WHEP grant to logged-in users;
-MediaMTX checks it via a localhost callback. Direct unauthenticated access to
-`https://127.0.0.1:8889/front/` must return 401.
+Test tự mở gateway production, đo ROS/RTP FPS, kiểm SPS/PPS/IDR và sequence
+RTP, rồi giải mã bằng `vah264dec`. Yêu cầu 15 FPS ±20%, không mất sequence RTP,
+ít nhất 45 frame giải mã mỗi camera và ít nhất 95% frame RTP giải mã được.
+Không có nguồn thật thì test lỗi; không tạo ảnh thay thế. File video tạm và
+các tiến trình do test mở được dọn khi kết thúc. Sau test chạy lại MediaMTX
+và gateway theo mục 4.
 
-Firefox may report `NetworkError when attempting to fetch resource` in the
-camera panel if its profile trusts the Vite certificate but has not yet trusted
-the separate MediaMTX certificate. Open the media origin in that **same Firefox
-profile**, review and accept only this local development certificate, then
-reload the HMI camera page. Keep browser certificate verification enabled.
-If the WHEP `POST` returns `201` but Firefox logs `WebRTC: ICE failed`, inspect
-`about:webrtc`. Firefox normally excludes loopback ICE candidates, while this
-development MediaMTX advertises only `127.0.0.1:8189`. Changing
-`media.peerconnection.ice.loopback` did not produce a loopback candidate in
-the Firefox profile used for this project, so do not treat that preference as
-a verified fix. Restore its original value if you changed it. Do not add a
-public STUN server for this local path. To view from another LAN machine, use
-the LAN guide below: it advertises the reachable interface address for ICE.
+Test này chưa đo WebRTC/browser, tuổi ảnh từ cảm biến hoặc `/odom` khi chạy
+SLAM. Để đánh giá vấn đề robot bị lượn, cần chạy toàn stack, so CPU từng tiến
+trình và nhịp/độ trễ `/odom` tại motion planner khi tắt/bật camera UI trong cùng
+điều kiện. Ghi ROS domain, cấu hình, tải SLAM, số browser và thời gian đo để
+so sánh. Không suy ra phần trăm CPU tiết kiệm từ một mẫu đo H.264 đơn lẻ.
 
-For troubleshooting, see the local, more detailed
-`../../docs/HUONG_DAN_CHAY_CAMERA_ROS_LIVE_CHANG_10.md`. This setup is only
-for a browser on the same machine. It does not prove source capture age, LAN
-ICE connectivity or hardware teleoperation readiness.
+## 6. Khoanh vùng lỗi
 
-For the HTTPS/ICE configuration that lets another LAN computer open HMI and
-both cameras, see `../../docs/HUONG_DAN_HMI_CAMERA_LAN_CHANG_10.md`.
+| Hiện tượng | Kiểm tra/cách xử lý |
+| --- | --- |
+| Không truy cập GPU | Driver Intel, `/dev/dri/renderD*`, quyền tài khoản/container; chạy preflight bằng tài khoản vận hành |
+| Thiếu `vah264enc` hoặc `h264parse` | Cài runtime đúng Ubuntu 24.04 amd64, chạy `hardware_h264.py` để nạp đúng plugin local |
+| Có publisher nhưng counter đứng | Kiểm frame mới, serial/USB, ROS domain và metadata BGR8/640×360/frame ID |
+| Nguồn vẫn 30 FPS | Kiểm overlay/launch và YAML; build/restart đúng node đã sửa 15 FPS |
+| MediaMTX còn báo VP8 | Đang dùng config/process cũ; restart gateway và MediaMTX, tải lại trang |
+| Gateway thoát khi encode | Đọc stderr GStreamer, kiểm GPU/plugin; xử lý nguyên nhân rồi chạy lại, không tự fallback CPU |
+| Test báo cổng bận | Dừng gateway/MediaMTX hiện có trước test; không dừng node nguồn camera |
+| WHEP 401 | Phiên đăng nhập, camera grant và backend auth callback |
+| WHEP 404 hoặc RTP timeout | Nguồn camera, bộ đếm gateway, chỉ một MediaMTX nhận UDP 5004/5006 |
+| WHEP 201 nhưng ICE failed | IP LAN/cert, candidate MediaMTX và kết nối UDP 8189 từ máy xem |

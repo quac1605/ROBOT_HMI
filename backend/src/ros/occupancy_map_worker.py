@@ -24,8 +24,9 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CELL_TO_PALETTE = bytes(i + 1 if i <= 100 else 0 for i in range(256))
 VALID_CELL_BYTES = bytes(range(101)) + b"\xff"
 CONTENT_HASH_PREFIX = b"robot-hmi/occupancy/v1\0"
-PALETTE = bytes([176, 190, 197]) + b"".join(
-    bytes([round(255 * (1 - value / 100))] * 3) for value in range(101)
+# Unknown: #b0bec5; free (0): #FFFFCC; values 1–100 keep the grayscale ramp.
+PALETTE = bytes([176, 190, 197]) + bytes([255, 255, 204]) + b"".join(
+    bytes([round(255 * (1 - value / 100))] * 3) for value in range(1, 101)
 )
 
 

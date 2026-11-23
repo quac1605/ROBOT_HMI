@@ -1,143 +1,101 @@
-/**
- * backend/test/rosStatus.live.test.mjs
- *
- * KIỂM THỬ VỚI ROS 2 THẬT: phát odom và Twist trên topic riêng của tiến trình test,
- * rồi kiểm tra pipeline rosbridge -> rosStatusService -> robot.state.
- * Không dựng full runtime vì nó phát STOP lên /cmd_in khi nối rosbridge.
- *
- * Chạy (cần rosbridge đang mở, ví dụ trong container ros:jazzy):
- *   ROSBRIDGE_URL=ws://127.0.0.1:9090 npm run test:ros-live
- * Không đặt ROSBRIDGE_URL thì toàn bộ test được bỏ qua (skip).
- * Test chỉ publish lên topic test riêng, không lên /odom, /cmd_vel hoặc /cmd_in thật.
- */
+/** Read-only acceptance against the robot's actual ROS 2 topics. No publishers. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { WebSocket } from 'ws';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { RobotStateSchema } from '@robot-hmi/contracts/robotState';
 import { createBackendRobotState } from '../src/runtime.js';
 import { createRosbridgeClient } from '../src/ros/rosbridgeClient.js';
+import { createRosRobotAdapter } from '../src/ros/rosRobotAdapter.js';
 import { createRosStatusService } from '../src/services/rosStatusService.js';
-import { createRobotStateService } from '../src/services/robotStateService.js';
+import { createRosMapService } from '../src/ros/rosMapService.js';
 import { loadRosStatusSpec } from '../src/ros/rosStatusSpec.js';
-import { createFakeRegistry, odometry, twist, waitFor } from './helpers/rosStatusFixtures.mjs';
 
-const ROSBRIDGE_URL = process.env.ROSBRIDGE_URL;
-const SKIP = !ROSBRIDGE_URL && 'Đặt ROSBRIDGE_URL (ví dụ ws://127.0.0.1:9090) để chạy test với ROS thật';
-const spec = structuredClone(loadRosStatusSpec());
-const testNamespace = `/hmi_ros_live_${process.pid}`;
-spec.status.pose.topic = `${testNamespace}/odom`;
-spec.status.velocity.topic = `${testNamespace}/cmd_vel`;
-const POSE = spec.status.pose;
-const VELOCITY = spec.status.velocity;
-const LIVE_WAIT_MS = 8000;
+const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+if (existsSync(envPath)) process.loadEnvFile(envPath);
+const timeoutMs = Number(process.env.ROS_LIVE_TIMEOUT_MS ?? 30000);
+assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1000 && timeoutMs <= 120000,
+    'ROS_LIVE_TIMEOUT_MS must be between 1000 and 120000');
 
-/** Bên ĐẨY: một node rosbridge riêng, advertise rồi publish đều đặn như robot thật. */
-async function connectRobotPublisher(url) {
-    const ws = new WebSocket(url);
-    await Promise.race([
-        once(ws, 'open'),
-        once(ws, 'error').then(([error]) => { throw new Error(`Không kết nối được rosbridge ${url}: ${error.message}`); }),
-    ]);
-    const loops = new Map();
-    const send = op => ws.send(JSON.stringify(op));
-    send({ op: 'advertise', id: 'hmi-test:odom', topic: POSE.topic, type: POSE.type });
-    send({ op: 'advertise', id: 'hmi-test:cmd_vel', topic: VELOCITY.topic, type: VELOCITY.type });
-
-    return {
-        /** Phát liên tục message (10 Hz) lên topic cho tới khi stop(topic). */
-        stream(topic, msg) {
-            clearInterval(loops.get(topic));
-            const publish = () => send({ op: 'publish', topic, msg });
-            publish();
-            loops.set(topic, setInterval(publish, 100));
-        },
-        stop(topic) {
-            clearInterval(loops.get(topic));
-            loops.delete(topic);
-        },
-        async close() {
-            for (const loop of loops.values()) clearInterval(loop);
-            send({ op: 'unadvertise', id: 'hmi-test:odom', topic: POSE.topic });
-            send({ op: 'unadvertise', id: 'hmi-test:cmd_vel', topic: VELOCITY.topic });
-            ws.close();
-            await once(ws, 'close');
-        },
-    };
+async function waitFor(read, label) {
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
+        const value = read();
+        if (value) return value;
+        await delay(50);
+    }
+    throw new Error(`Không nhận được ${label} từ robot sau ${timeoutMs} ms. Không dùng dữ liệu thay thế.`);
 }
 
-test('ROS 2 thật: topic test riêng -> backend robot.state', { skip: SKIP }, async t => {
-    // Bên ĐÓN: chỉ dựng đường trạng thái, không tạo /cmd_in publisher.
-    const registry = createFakeRegistry();
-    const sharedRobotState = createBackendRobotState();
-    const rosbridge = createRosbridgeClient({
-        url: ROSBRIDGE_URL,
-        reconnectMs: spec.bridge.reconnect_ms,
-    });
-    const robotStateService = createRobotStateService({
-        sharedRobotState, registry, lifecycle: { authBootEpoch: 'epoch-live' },
-    });
-    const rosStatusService = createRosStatusService({
-        sharedRobotState, spec, client: rosbridge, ownsClient: false,
-    });
-    rosbridge.start();
-    rosStatusService.start();
-    t.after(() => {
-        rosStatusService.dispose();
-        robotStateService.dispose();
-        rosbridge.dispose();
-    });
-    const robot = await connectRobotPublisher(ROSBRIDGE_URL);
-    t.after(async () => robot.close());
-    const state = () => sharedRobotState.getSnapshot();
+function pngPalette(image) {
+    assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    for (let offset = 8; offset + 12 <= image.length;) {
+        const size = image.readUInt32BE(offset);
+        assert.ok(offset + size + 12 <= image.length);
+        if (image.toString('ascii', offset + 4, offset + 8) === 'PLTE') {
+            return image.subarray(offset + 8, offset + 8 + size);
+        }
+        offset += size + 12;
+    }
+    assert.fail('PNG từ /map thiếu palette');
+}
 
-    await t.test(`đẩy ${POSE.topic} (x=1.5, y=-0.8, yaw=45°) và ${VELOCITY.topic} (0.3 m/s, 0.2 rad/s)`, async () => {
-        robot.stream(POSE.topic, odometry({ x: 1.5, y: -0.8, yaw: Math.PI / 4 }));
-        robot.stream(VELOCITY.topic, twist(0.3, 0.2));
+test('ROS 2 robot: /odom đo thực và /map -> trạng thái, motion observation, PNG',
+    { timeout: timeoutMs * 3 + 5000 }, async t => {
+        assert.match(process.env.ROSBRIDGE_URL ?? '', /^wss?:\/\//,
+            'Cần ROSBRIDGE_URL của robot; thiếu cấu hình là lỗi, không skip.');
+        const spec = loadRosStatusSpec();
+        const sharedRobotState = createBackendRobotState();
+        const bridge = createRosbridgeClient({
+            url: process.env.ROSBRIDGE_URL, reconnectMs: spec.bridge.reconnect_ms,
+        });
+        const maps = createRosMapService({
+            enabled: true, setupPath: process.env.ROS_MAP_SETUP ?? '/opt/ros/jazzy/setup.bash',
+        });
+        const status = createRosStatusService({
+            sharedRobotState, spec, client: bridge, ownsClient: false,
+            mapFrameId: () => maps.getMetadata().geometry?.frameId ?? null,
+        });
+        // This test only reads the adapter. No command gateway or runtime is started.
+        const adapter = createRosRobotAdapter({ rosStatusService: status, isConnected: bridge.isConnected });
+        t.after(() => { adapter.dispose(); status.dispose(); maps.dispose(); bridge.dispose(); });
+        bridge.start();
+        status.start();
+        maps.start();
 
-        const payload = await waitFor(() => {
-            const s = registry.lastState();
-            return s?.rosConnected && s.pose?.x === 1.5 && s.velocity.linearX === 0.3 ? s : null;
-        }, { timeoutMs: LIVE_WAIT_MS, label: 'robot.state mang dữ liệu từ ROS' });
+        await t.test('chỉ nhận mẫu vận tốc đo mới từ /odom, không lấy vận tốc lệnh', async () => {
+            await waitFor(() => bridge.isConnected(), 'kết nối rosbridge tại ROSBRIDGE_URL');
+            const measured = await waitFor(() => adapter.latest(), '/odom.twist.twist có timestamp mới');
+            status.publish();
+            const state = RobotStateSchema.parse(sharedRobotState.getSnapshot());
+            assert.equal(state.rosConnected, true);
+            assert.ok(state.pose);
+            assert.deepEqual(state.velocity, measured.velocity);
+            assert.equal(measured.sourceId, `${spec.status.pose.topic}/twist`);
+            assert.equal(measured.clockDomain, 'system-time');
+            assert.ok(measured.sourceSequence > 0);
+            assert.ok(performance.now() - measured.observedMono < 200);
+            const newer = await waitFor(() => {
+                const sample = adapter.latest();
+                return sample?.sourceSequence > measured.sourceSequence ? sample : null;
+            }, '/odom tiếp theo');
+            assert.ok(newer.observedMono > measured.observedMono);
+            t.diagnostic(`Đã nhận /odom: frame=${state.pose.frameId}, sequence=${newer.sourceSequence}`);
+        });
 
-        assert.equal(registry.frames.at(-1).type, 'robot.state');
-        assert.doesNotThrow(() => RobotStateSchema.parse(payload));
-        assert.equal(payload.pose.frameId, 'odom');
-        assert.equal(payload.pose.y, -0.8);
-        assert.ok(Math.abs(payload.pose.yaw - Math.PI / 4) < 1e-6, `yaw = ${payload.pose.yaw}`);
-        assert.deepEqual(payload.velocity, { linearX: 0.3, angularZ: 0.2 });
-        assert.ok(payload.poseSourceUpdateAgeMs <= POSE.timeout_ms);
+        await t.test('/map từ robot tạo PNG với vùng trống #FFFFCC', async () => {
+            const metadata = await waitFor(() => {
+                const value = maps.getMetadata();
+                return value.status === 'ready' ? value : null;
+            }, '/map qua worker rclpy');
+            assert.ok(metadata.geometry.width > 0 && metadata.geometry.height > 0);
+            const image = maps.getImage(metadata.revision);
+            assert.ok(image);
+            const palette = pngPalette(image);
+            assert.deepEqual([...palette.subarray(0, 3)], [176, 190, 197]);
+            assert.deepEqual([...palette.subarray(3, 6)], [255, 255, 204]);
+            assert.deepEqual([...palette.subarray(303, 306)], [0, 0, 0]);
+            t.diagnostic(`Đã nhận /map: ${metadata.geometry.width}×${metadata.geometry.height}, free=${metadata.counts.free}`);
+        });
     });
-
-    await t.test('đổi giá trị đang phát -> backend cập nhật theo', async () => {
-        robot.stream(POSE.topic, odometry({ x: 3, y: 2, yaw: -Math.PI / 2 }));
-        robot.stream(VELOCITY.topic, twist(-0.1, -0.5));
-        await waitFor(() => {
-            const s = state();
-            return s.pose?.x === 3 && Math.abs(s.pose.yaw + Math.PI / 2) < 1e-6
-                && s.velocity.linearX === -0.1 && s.velocity.angularZ === -0.5;
-        }, { timeoutMs: LIVE_WAIT_MS, label: 'giá trị mới từ ROS' });
-    });
-
-    await t.test(`dừng ${VELOCITY.topic} -> vận tốc về 0 sau ${VELOCITY.timeout_ms} ms, vẫn online`, async () => {
-        robot.stop(VELOCITY.topic);
-        await waitFor(() => {
-            const s = state();
-            return s.rosConnected && s.velocity.linearX === 0 && s.velocity.angularZ === 0;
-        }, { timeoutMs: VELOCITY.timeout_ms + LIVE_WAIT_MS, label: 'vận tốc về 0' });
-    });
-
-    await t.test(`dừng ${POSE.topic} -> rosConnected=false, giữ pose cuối`, async () => {
-        robot.stop(POSE.topic);
-        const lost = await waitFor(() => (state().rosConnected === false ? state() : null),
-            { timeoutMs: POSE.timeout_ms + LIVE_WAIT_MS, label: 'rosConnected=false' });
-        assert.equal(lost.pose.x, 3);
-        assert.ok(lost.poseSourceUpdateAgeMs > POSE.timeout_ms);
-    });
-
-    await t.test(`phát lại ${POSE.topic} -> online trở lại`, async () => {
-        robot.stream(POSE.topic, odometry({ x: 0.5, y: 0.5, yaw: 0 }));
-        await waitFor(() => state().rosConnected && state().pose.x === 0.5,
-            { timeoutMs: LIVE_WAIT_MS, label: 'online lại' });
-    });
-});

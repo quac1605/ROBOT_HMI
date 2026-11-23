@@ -81,3 +81,8 @@ tools/ros-camera/__pycache__/
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
+
+# Python runtime caches
+__pycache__/
+*.pyc
+!frontend/.env.example

@@ -111,11 +111,7 @@ export function openCameraStream({
         }
         frameId = video.requestVideoFrameCallback(frame);
 
-        if (descriptor.kind === 'file') {
-            video.loop = true;
-            video.src = descriptor.url;
-            play();
-        } else if (descriptor.kind === 'webrtc') {
+        if (descriptor.kind === 'webrtc') {
             if (!createWebRtcReader) throw new Error('WEBRTC_READER_NOT_CONFIGURED');
             video.loop = false;
             const openedReader = createWebRtcReader({

@@ -8,16 +8,13 @@ import {
   Divider,
   IconButton,
   LinearProgress,
-  MenuItem,
   Paper,
-  Select,
   Stack,
   Typography,
 } from '@mui/material';
 import Metric from './Metric.jsx';
 import { useRobotStore } from '../../stores/robotStore.js';
 import { useRobotFreshness } from '../../hooks/useRobotFreshness.js';
-import { robotClient } from '../../clients/index.js';
 
 // Gộp từ StatusPage cũ: xác định nhãn/màu tình trạng kết nối theo cùng thứ tự ưu tiên với AppShell
 function connectionState(snapshot, stale) {
@@ -44,10 +41,6 @@ export default function RobotStatusCard({ hidePose = false }) {
   const error = useRobotStore((state) => state.error);
   const { stale, ageMs } = useRobotFreshness(2000);
   const [expanded, setExpanded] = useState(true);
-  const [selectedScenario, setSelectedScenario] = useState(() => (
-    robotClient.getDemoScenario ? robotClient.getDemoScenario() : 'online'
-  ));
-
   const connection = connectionState(snapshot, stale);
   const isOnline = snapshot?.rosConnected && !stale;
   const pose = snapshot?.pose;
@@ -56,11 +49,6 @@ export default function RobotStatusCard({ hidePose = false }) {
   const visiblePose = poseFresh && !hidePose ? pose : null;
   const velocity = snapshot?.velocity;
   const battery = snapshot?.batteryPercent;
-
-  const handleScenarioChange = (event) => {
-    setSelectedScenario(event.target.value);
-    robotClient.setDemoScenario(event.target.value);
-  };
 
   return (
     <Paper
@@ -127,7 +115,7 @@ export default function RobotStatusCard({ hidePose = false }) {
                   : pose ? 'Dữ liệu vị trí đã cũ hoặc mất kết nối.' : 'Đang chờ dữ liệu vị trí từ ROS /odom.'}
               </Typography>}
               <Divider sx={{ my: 0.75 }} />
-              <Typography variant="caption" color="text.secondary">Vận tốc từ /cmd_vel</Typography>
+              <Typography variant="caption" color="text.secondary">Vận tốc đo từ /odom</Typography>
               <Stack spacing={0.25}>
                 <Metric dense label="V tịnh tiến" value={velocity ? velocity.linearX.toFixed(3) : null} unit="m/s" />
                 <Metric dense label="V góc" value={velocity ? velocity.angularZ.toFixed(3) : null} unit="rad/s" />
@@ -152,22 +140,6 @@ export default function RobotStatusCard({ hidePose = false }) {
             </Typography>
           )}
 
-          {/* Bộ chọn kịch bản giả lập (chuyển từ StatusPage cũ), chỉ hiện ở DEV với mock client */}
-          {import.meta.env.DEV && robotClient.kind === 'mock' && (
-            <Select
-              size="small"
-              value={selectedScenario}
-              onChange={handleScenarioChange}
-              inputProps={{ 'aria-label': '[DEV] Kịch bản robot' }}
-              sx={{ fontSize: 12, '& .MuiSelect-select': { py: 0.5 } }}
-            >
-              <MenuItem value="online">[DEV] Online bình thường</MenuItem>
-              <MenuItem value="offline">[DEV] ROS2 mất kết nối</MenuItem>
-              <MenuItem value="lost">[DEV] Mất định vị</MenuItem>
-              <MenuItem value="stale">[DEV] Đứt truyền thông (&gt; 2s)</MenuItem>
-              <MenuItem value="unknown-battery">[DEV] Chưa có dữ liệu pin</MenuItem>
-            </Select>
-          )}
         </Stack>
       </Collapse>
     </Paper>

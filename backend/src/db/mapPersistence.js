@@ -55,7 +55,7 @@ function assertMetadataMatchesGrid(metadata, snapshot) {
 
 function assertRequiredMetadata(metadata) {
   const ready = metadata.assets.filter(asset => asset.status === 'ready' &&
-    ['mock', 'ros'].includes(asset.source) && asset.storage === 'filesystem');
+    asset.source === 'ros' && asset.storage === 'filesystem');
   const kinds = ready.map(asset => asset.type);
   const sources = new Set(ready.map(asset => asset.source));
   if (sources.size !== 1 || kinds.length !== REQUIRED_ASSETS.length ||
@@ -364,7 +364,9 @@ export function createMapPersistence({ pool, assetStore }) {
       'GROUP BY map_id,revision');
     for (const row of failed.rows) await cleanupFailedAssets(row.map_id, row.revision);
     const ready = await pool.query(
-      "SELECT map_id,revision FROM map_revisions WHERE status='ready'");
+      "SELECT map_id,revision FROM map_revisions WHERE status='ready' " +
+      "AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(metadata->'assets') AS asset " +
+      "WHERE asset->>'source' IS DISTINCT FROM 'ros')");
     let degraded = 0;
     for (const row of ready.rows) {
       try { await getReadyMap(row.map_id, row.revision); }

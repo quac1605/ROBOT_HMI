@@ -20,8 +20,14 @@ export function occupancyToRgba({ width, height, cells }) {
                 rgba[canvasIndex + 1] = 190;
                 rgba[canvasIndex + 2] = 197;
                 rgba[canvasIndex + 3] = 255;
+            } else if (val === 0) {
+                // Free: Vàng nhạt #FFFFCC
+                rgba[canvasIndex] = 255;
+                rgba[canvasIndex + 1] = 255;
+                rgba[canvasIndex + 2] = 204;
+                rgba[canvasIndex + 3] = 255;
             } else {
-                // Free (0) -> 255 (Trắng), Occupied (100) -> 0 (Đen)
+                // Các mức 1–100 giữ thang xám; Occupied (100) -> 0 (Đen)
                 const gray = Math.round(255 * (1 - val / 100));
                 rgba[canvasIndex] = gray;
                 rgba[canvasIndex + 1] = gray;
