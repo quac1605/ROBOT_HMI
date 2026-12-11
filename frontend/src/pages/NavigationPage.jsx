@@ -56,11 +56,13 @@ export default function NavigationPage() {
     state.snapshot.poseObservationSequence >= robotMapSelection.odomSequence);
   const robotMapCommandReady = ['sent', 'observed'].includes(robotMapSelection?.status) &&
     robotMapSelection.mapId === candidateMapId && maps.some(map => map.id === robotMapSelection.mapId);
-  const robotMapObserved = robotMapSelection?.status === 'observed' &&
-    robotMapSelection.mapId === candidateMapId && maps.some(map => map.id === robotMapSelection.mapId);
+  // A matched /map is enough to draw the selected map. /odom is required
+  // separately for robot pose and pose-selection/navigation controls.
+  const robotMapVisible = robotMapCommandReady && robotMapSelection?.mapMatched === true;
+  const robotMapObserved = robotMapVisible && robotMapSelection?.status === 'observed';
   const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap(
-    robotMapObserved, robotMapSelection?.selectionId || 'unselected');
-  const activeRosMapModel = !robotMapObserved ? null : rosMapModel;
+    robotMapVisible, robotMapSelection?.selectionId || 'unselected');
+  const activeRosMapModel = !robotMapVisible ? null : rosMapModel;
   const robotPoseFreshForSelection = Boolean(robotMapObserved && poseObservedAfterSelection);
   const mappingActive = Boolean(mappingSession || robotMappingActive);
   const initialPoseBlockReason = mappingActive ? MAPPING_BLOCK_REASON : '';
@@ -133,8 +135,10 @@ export default function NavigationPage() {
       setOriginalPosition(result.originalPosition);
       useNavigationWorkflowStore.getState().clearDraft();
       setSelectionMode('initial');
-      setSelectionStatus(!robotMapObserved
-        ? 'Đã gửi AUTO qua /cmd_in. Đang chờ /map và /odom của bản đồ đã chọn trước khi đặt vị trí hiện tại.'
+      setSelectionStatus(!robotMapVisible
+        ? 'Đã gửi AUTO qua /cmd_in. Đang chờ /map của bản đồ đã chọn trước khi đặt vị trí hiện tại.'
+        : !robotMapObserved
+          ? 'Bản đồ đã hiện. Đang chờ /odom mới trước khi đặt vị trí hiện tại.'
         : !activeRosMapModel
           ? 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Chọn vị trí hiện tại ngay khi ROS /map xuất hiện.'
           : 'Đã gửi AUTO qua /cmd_in. Robot có thể đang dùng vị trí cũ. Hãy chọn vị trí hiện tại trên bản đồ ngay.');
@@ -461,13 +465,13 @@ export default function NavigationPage() {
                   canSelectInitial={!poseBusy && originalPosition !== undefined && !activeMissionId &&
                     !mappingActive && robotMapCommandReady}
                   canSelectGoal={!poseBusy && !activeMissionId && !mappingActive &&
-                    (Boolean(activeRosMapModel) && Boolean(originalPosition))}
+                    robotMapObserved && Boolean(activeRosMapModel) && Boolean(originalPosition)}
                   initialPoseBlockReason={initialPoseBlockReason}
                   selectionStatus={selectionStatus} />
-                {!robotMapObserved
+                {!robotMapVisible
                     ? <Typography>{robotMapSelection?.status === 'sent'
-                      ? 'Đang chờ /map và /odom mới của bản đồ vừa chọn…'
-                      : 'Chọn và xác nhận một bản đồ để robot phát /map và /odom.'}</Typography>
+                      ? 'Đang chờ /map khớp bản đồ vừa chọn…'
+                      : 'Chọn và xác nhận một bản đồ để robot phát /map.'}</Typography>
                     : activeRosMapModel
                     ? <RosNavigationWorkspace model={activeRosMapModel} selectionMode={selectionMode}
                       hideRobotPose={!robotPoseFreshForSelection}

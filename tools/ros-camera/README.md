@@ -100,10 +100,13 @@ ROS_MAP_ENABLED=true
 ROS_MAP_SETUP=/opt/ros/jazzy/setup.bash
 ```
 
-Đặt cùng `ROS_DOMAIN_ID`/RMW/DDS với robot ở các terminal. Khởi động theo
-thứ tự **nguồn camera → rosbridge → backend/frontend → MediaMTX → gateway**;
-xem [các terminal S/R/A/B/C](../../HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#5-khởi-động-theo-thứ-tự-tối-đa-năm-terminal)
-để cài DB, tài khoản và chạy web. Không mở thêm instance đã có.
+Đặt cùng `ROS_DOMAIN_ID`/RMW/DDS với robot trong terminal gọi script. Sau khi
+cài DB, tài khoản và chứng chỉ theo [hướng dẫn khởi động](../../HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#5-khởi-động-toàn-bộ-web-bằng-một-terminal),
+chạy `HMI_LAN_IP=<IP_LAN> bash tools/run_hmi_stack.sh` từ root repository.
+Script mở theo thứ tự **nguồn camera → rosbridge → backend/frontend → MediaMTX
+→ gateway**; camera publisher đang chạy sẽ được dùng lại. Không mở thêm
+instance đã có. Các lệnh terminal riêng dưới đây chỉ dùng khi cần chạy từng
+phần; không chạy song song với script tổng.
 
 Terminal MediaMTX:
 

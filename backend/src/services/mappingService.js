@@ -21,7 +21,6 @@ export function createMappingService({
     jobService,
     slamCommand,
     requestControlStop = null,
-    allowMappingRestartAfterStop = null,
     getStartObservation = null,
 }) {
     if (!mappingDriveGate ||
@@ -237,8 +236,7 @@ export function createMappingService({
 
     async function stopMapping(dto, principal, assertCurrent) {
         assertCurrent?.();
-        if (typeof requestControlStop !== 'function' ||
-            typeof allowMappingRestartAfterStop !== 'function') {
+        if (typeof requestControlStop !== 'function') {
             throw Object.assign(new Error('MAPPING_STOP_UNAVAILABLE'), {
                 code: 'MAPPING_STOP_UNAVAILABLE', status: 503,
             });
@@ -246,7 +244,7 @@ export function createMappingService({
         const conflict = code => Object.assign(new Error(code), { code, status: 409 });
         let controlStopRequestId = null;
         let attemptedDelivery = 'unavailable';
-        function cleanupClosedSession(stopRequestId) {
+        function cleanupClosedSession() {
             // A replay for an old session must never clear or STOP a newer one.
             if (mappingDriveGate.getState()?.mappingSessionId === dto.mappingSessionId) {
                 mappingDriveGate.clearSession(dto.mappingSessionId);
@@ -267,9 +265,8 @@ export function createMappingService({
                     pose: null, poseSourceUpdateAgeMs: null,
                 });
             }
-            // The control stop remains unconfirmed; only zero-velocity SLAM
-            // admission reopens. Teleop/mission admission stays locked.
-            allowMappingRestartAfterStop(stopRequestId);
+            // The control stop remains unconfirmed. Mapping Start is allowed
+            // independently; teleop/mission admission stays locked.
         }
         let accepted;
         try {
@@ -323,13 +320,13 @@ export function createMappingService({
                 [dto.mappingSessionId],
             ).catch(() => null);
             if (found?.rowCount !== 1 || found.rows[0].active !== false) throw error;
-            cleanupClosedSession(controlStopRequestId);
+            cleanupClosedSession();
             return StopMappingResponseSchema.parse({
                 mappingSessionId: dto.mappingSessionId,
                 status: 'stopped', stopDelivery: attemptedDelivery,
             });
         }
-        cleanupClosedSession(accepted.resourceRef.controlStopRequestId);
+        cleanupClosedSession();
         return StopMappingResponseSchema.parse(accepted.body);
     }
 

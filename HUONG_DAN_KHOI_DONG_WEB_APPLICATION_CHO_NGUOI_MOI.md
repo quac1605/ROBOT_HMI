@@ -58,10 +58,10 @@ Node ROS phát /odom, /gesture, /tf, /tf_static ──> rosbridge_server :9090
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
-Giữ **mỗi nhóm lệnh ở mục 5 trong một terminal riêng** để thấy log và dừng
-bằng `Ctrl+C`: Terminal S cho camera node nếu chưa chạy, R cho rosbridge,
-A cho backend và Vite, B cho MediaMTX, C cho gateway. Mở theo đúng thứ tự
-S → R → A → B → C; chỉ chạy một instance mỗi nhóm. Các node của robot phát
+Chạy `tools/run_hmi_stack.sh` ở mục 5 trong một terminal để mở theo thứ tự
+S → R → A → B → C và xem log chung; `Ctrl+C` dừng các tiến trình script đã mở.
+S là camera node khi chưa có publisher, R là rosbridge, A là backend và Vite,
+B là MediaMTX, C là gateway. Các node của robot phát
 `/map`, `/odom`, TF là nguồn bên ngoài HMI và phải được khởi động theo quy
 trình của robot.
 
@@ -93,9 +93,9 @@ pg_isready -h 127.0.0.1 -p 5432
   `5004/5006/udp` chỉ cần loopback; không mở chúng ra LAN. Rosbridge `9090/tcp`
   cũng chỉ dành cho backend trên Ubuntu.
 - `ROS_DOMAIN_ID` (và cấu hình DDS nếu có) phải giống robot trong terminal
-  kiểm ROS, Terminal R, A và C. Worker `/map` thừa hưởng môi trường của Terminal
-  A; rosbridge thừa hưởng môi trường của Terminal R. Nếu robot dùng domain
-  khác mặc định, đặt biến này trong **từng terminal** trước các lệnh mục 4–5.
+  kiểm ROS và terminal chạy script tổng. Script truyền chúng cho S/R/A/C;
+  worker `/map` thừa hưởng môi trường backend. Nếu chạy từng nhóm thủ công,
+  đặt biến trong **từng terminal** trước các lệnh mục 4–5.
 
 Kiểm tra nhanh các thành phần đã cài, **không cài lại nếu chúng đang có**:
 
@@ -587,7 +587,33 @@ subscriber `rosbridge_websocket` sau khi Terminal R và A chạy. HMI chỉ đ�
 `/gesture`; các topic phụ `/gesture/name`, `/gesture/raw` và
 `/gesture/debug_image` trong `INTERFACE.md` không được dùng cho ô trạng thái.
 
-## 5. Khởi động theo thứ tự: tối đa năm terminal
+## 5. Khởi động toàn bộ web bằng một terminal
+
+Sau khi hoàn tất mục 2–4, chạy **một lệnh** trên máy Ubuntu chứa repository:
+
+```bash
+cd /home/vistar/projects/ROBOT_HMI
+HMI_LAN_IP=10.1.10.32 bash tools/run_hmi_stack.sh
+```
+
+Thay IP bằng IPv4 LAN thực tế của máy. Nếu robot dùng domain khác `0`, chạy
+`export ROS_DOMAIN_ID=ID_THUC_TE` trong terminal này trước lệnh trên; cấu hình
+RMW/DDS cũng được truyền cho cả năm nhóm. Script tự nạp Jazzy, overlay camera,
+overlay HMI cho rosbridge và nvm/Node cho backend. Giữ terminal mở để xem log;
+nhấn `Ctrl+C` một lần để dừng gateway, MediaMTX, backend/Vite, rosbridge và
+camera node **do script mở**. Camera publisher có sẵn được dùng lại và không
+bị script dừng. Nếu một tiến trình khác đã chiếm cổng HMI hoặc gateway đang
+chạy, script báo lỗi trước khi mở nhóm nào; kiểm đúng chủ sở hữu tiến trình
+rồi dừng ở terminal đó trước khi chạy lại. Script không chạy listener SLAM
+trên robot ở mục 5.2; tiến trình ấy cần bật riêng sau driver LiDAR/IMU.
+Sau khi mở camera node, script chờ frame thật trên cả hai topic (tối đa
+35 giây mỗi topic) rồi mới mở rosbridge và web. Nếu hết hạn, xem log camera
+và kiểm USB, nguồn, `ROS_DOMAIN_ID`/DDS.
+
+Các lệnh S/R/A/B/C dưới đây là cách chạy từng nhóm riêng khi cần chẩn đoán
+lỗi hoặc khởi động lại một phần. Không chạy chúng đồng thời với script tổng.
+Trong các mục sau, nếu chỉ dẫn khởi động lại một Terminal R/A/B/C mà bạn
+đang dùng script tổng, hãy dừng script tổng và chạy lại chính script đó.
 
 | Thứ tự | Terminal giữ mở | Chạy gì | Bỏ qua khi nào |
 | --- | --- | --- | --- |
@@ -601,8 +627,9 @@ Terminal kiểm tra ở mục 4/6 chỉ dùng lệnh ngắn, không tính là d�
 Các node robot phát `/map`, `/odom`, `/tf` phải được khởi động theo hệ robot;
 HMI không tạo các topic này. Nếu chúng chưa phát, web vẫn mở nhưng dữ liệu
 đó sẽ báo chờ. Nếu robot dùng `ROS_DOMAIN_ID` khác `0`, chạy
-`export ROS_DOMAIN_ID=ID_THUC_TE` (thay bằng số domain của robot) trong từng
-Terminal S, R, A, C **trước** các lệnh bên dưới; dùng cùng cấu hình DDS/RMW.
+`export ROS_DOMAIN_ID=ID_THUC_TE` (thay bằng số domain của robot) trong
+terminal chạy script tổng, hoặc trong từng Terminal S, R, A, C khi chạy
+thủ công; dùng cùng cấu hình DDS/RMW.
 
 Trước khi chạy, kiểm tra cổng để tránh mở bản thứ hai:
 
@@ -712,11 +739,12 @@ không tiếp tục đăng nhập khi backend chưa chạy.
 **Sau khi sửa backend, package mà backend import, hoặc pull commit đổi các file
 đó, phải khởi động lại Terminal A.**
 Vite có thể cập nhật frontend trên browser, nhưng tiến trình Node đã chạy vẫn
-giữ module backend cũ trong bộ nhớ. Nhấn `Ctrl+C` trong Terminal A đang sở hữu
-script, chờ cổng `3001` và `5173` trống, rồi chạy lại các lệnh ở mục 5.3;
-tải lại NavigationPage. Giữ Terminal R, B, C và node camera nếu chúng vẫn
-hoạt động. Không mở script thứ hai trong lúc bản cũ còn giữ cổng. Nếu vừa đổi
-file `.msg`, build lại `robot_hmi_msgs` rồi khởi động lại cả Terminal R và A.
+giữ module backend cũ trong bộ nhớ. Nếu dùng script tổng, nhấn `Ctrl+C`, chờ
+các cổng trống rồi chạy lại lệnh đầu mục 5; tải lại NavigationPage. Nếu chạy
+thủ công, dừng đúng Terminal A, chờ cổng `3001` và `5173` trống, rồi chạy lại
+mục 5.3; giữ R, B, C và node camera nếu vẫn hoạt động. Không mở script thứ hai
+trong lúc bản cũ còn giữ cổng. Nếu vừa đổi file `.msg`, build lại
+`robot_hmi_msgs` rồi khởi động lại R và A (hoặc script tổng).
 
 ### 5.4. Terminal B — MediaMTX
 
@@ -762,6 +790,10 @@ trạng thái ROS, còn backend giữ subscription `/odom` và TF khi chưa có 
 
 ### 5.6. Áp dụng bản cập nhật C + D trên máy đang chạy
 
+Nếu đang dùng `run_hmi_stack.sh`, dừng script bằng `Ctrl+C` trước bước 1 và
+chạy lại script sau bước 3. Các bước 1, 4 và 5 dưới đây áp dụng khi chạy
+từng terminal thủ công.
+
 1. Dừng Terminal C (gateway), B (MediaMTX) và node camera tại terminal sở hữu.
 2. Build lại camera theo mục 3.1; kiểm YAML và C++ mặc định 15 FPS. Chỉ cập nhật
    HMI mà chưa bàn giao/build workspace camera sẽ không giảm FPS nguồn.
@@ -786,7 +818,8 @@ Test tự mở gateway production, đọc cả hai topic và RTP, kiểm 15 FPS 
 SPS/PPS/IDR, sequence RTP và giải mã H.264 bằng GPU. Cần ít nhất 45 frame
 mỗi camera và giải mã được ít nhất 95% frame RTP. Test không tạo ảnh hoặc
 phát lệnh ROS; video tạm và gateway do test mở được dọn khi kết thúc.
-Sau test, mở lại B/C theo mục 5.4–5.5. Không chạy thêm gateway song song.
+Sau test, nếu đã dùng script tổng thì chạy lại lệnh đầu mục 5; nếu chạy thủ
+công thì mở lại B/C theo mục 5.4–5.5. Không chạy thêm gateway song song.
 
 [Kết quả đã đo](tools/ros-camera/VALIDATION.md) trên hai camera thật chưa bao gồm
 SLAM, `/odom` hay browser. Khi robot chạy toàn bộ stack, cần đo CPU theo tiến
@@ -929,11 +962,12 @@ ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn
 gói `STOP` khi rosbridge mới kết nối có thể xuất hiện trước gói đang cần xem.
 Trên NavigationPage `remote`, chọn bản đồ trong **Bản đồ trên robot**, bấm
 **Xác nhận chọn bản đồ**, tắt manual và bảo đảm không có phiên mapping/nhiệm
-vụ đang chạy. Có thể gửi AUTO trước khi có `/odom`; chờ `/map` khớp và
-`/odom` mới trước khi đặt pose trên lưới:
+vụ đang chạy. Bản đồ hiện khi `/map` khớp lựa chọn; không cần bấm **Chọn điểm
+hiện tại** để mở lưới. Có thể gửi AUTO trước khi có `/odom`; chờ `/odom` mới
+trước khi đặt pose trên lưới:
 
 1. Bấm **Chọn điểm hiện tại**: HMI phát ngay một gói AUTO qua `/cmd_in` với
-   vận tốc 0, kể cả khi còn chờ `/odom`. Sau khi lưới mới hiện, nhấn tại vị
+   vận tốc 0, kể cả khi còn chờ `/odom`. Sau khi `/odom` mới đến, nhấn tại vị
    trí ước lượng của robot, kéo theo hướng robot quay rồi thả. Khi UI báo đã
    lưu pose, tìm gói AUTO tiếp theo có
    `mode: AUTO`, `joystick.v_m/v_rad: 0`,
@@ -1015,12 +1049,14 @@ hoặc thêm STUN công cộng chỉ để che một lỗi routing trên mạng 
 ## 9. Khi đổi mạng hoặc IP máy Ubuntu
 
 1. Xem IP mới bằng `ip -br -4 address`; xác nhận máy browser có thể truy cập.
-2. Dừng Terminal A (backend + Vite) và B (MediaMTX) bằng `Ctrl+C`. Gateway ROS
-   và camera node có thể giữ nếu topic vẫn đang chạy.
+2. Dừng script tổng bằng `Ctrl+C`. Nếu chạy thủ công, dừng Terminal A
+   (backend + Vite) và B (MediaMTX); gateway ROS và camera node có thể giữ
+   nếu topic vẫn đang chạy.
 3. Tạo chứng chỉ **mới** bằng `create_lan_dev_cert.sh <IP-MOI>`; kiểm SAN và
    fingerprint. Chứng chỉ cho IP cũ không tự hợp lệ ở IP mới.
-4. Thay `HMI_LAN_IP` ở Terminal A và B rồi chạy lại các lệnh mục 5. Script
-   dùng Vite dev server nên không cần build lại chỉ vì IP đổi.
+4. Thay `HMI_LAN_IP` khi gọi `tools/run_hmi_stack.sh` rồi chạy lại mục 5.
+   Nếu chạy thủ công, thay IP trong cả Terminal A và B rồi mở lại. Vite dev
+   server không cần build lại chỉ vì IP đổi.
 5. Mở URL mới, chấp nhận chứng chỉ mới sau khi kiểm fingerprint, đăng nhập
    lại, thử cả hai camera, `/map` và `/odom`. Kiểm browser tới `5173/tcp`, `8189/udp`;
    Vite trên Ubuntu phải tới MediaMTX `8889/tcp` tại IP mới. Chỉ đổi IP của
@@ -1033,10 +1069,11 @@ candidate MediaMTX, không chỉ sửa một URL.
 
 ## 10. Dừng hệ thống gọn gàng
 
-Đăng xuất HMI, sau đó nhấn `Ctrl+C` theo thứ tự Terminal C (gateway),
-B (MediaMTX), A (backend + Vite), R (rosbridge). Chỉ dừng Terminal S
-(camera ROS node) nếu bạn đã khởi động nó ở mục 5 và không có ứng dụng khác
-đang dùng. Backend có handler shutdown
+Đăng xuất HMI, sau đó nhấn `Ctrl+C` trong terminal chạy `run_hmi_stack.sh`.
+Script dừng theo thứ tự C → B → A → R → S, chỉ với các tiến trình nó đã mở.
+Nếu chạy thủ công, nhấn `Ctrl+C` ở từng terminal theo cùng thứ tự; chỉ dừng
+camera node khi bạn sở hữu tiến trình đó và không có ứng dụng khác đang dùng.
+Backend có handler shutdown
 để đóng socket, thu hồi authority và pool DB; tránh `kill -9` trong thao tác
 thông thường. Nếu cần báo lỗi cho người hỗ trợ, gửi lệnh/terminal, HTTP status,
 thông báo lỗi đã che secret và IP LAN; không gửi `.env`, mật khẩu, token hoặc

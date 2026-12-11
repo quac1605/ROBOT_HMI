@@ -37,7 +37,7 @@ function startErrorMessage(error, uncertain = false) {
     return 'Chưa gửi được lệnh SLAM vì rosbridge chưa kết nối. Kiểm tra ROSBRIDGE_URL và dịch vụ rosbridge.';
   }
   if (uncertain) {
-    return `Chưa xác định server đã bắt đầu mapping hay chưa${error?.code ? ` (${error.code})` : ''}. Hãy lấy lại kết quả bằng cùng yêu cầu.`;
+    return `Chưa xác định server đã bắt đầu mapping hay chưa${error?.code ? ` (${error.code})` : ''}. Bạn có thể lấy lại kết quả cũ hoặc bắt đầu phiên mới.`;
   }
   return error?.message || 'Lỗi khi bắt đầu tạo bản đồ';
 }
@@ -150,7 +150,7 @@ export default function MappingPage() {
 
   const remoteRosPending =     (transportStale || snapshot?.rosConnected !== true);
 
-  async function submitStartMapping(retry = false) {
+  async function submitStartMapping(retry = false, nameOverride = null) {
     const workflow = useMappingWorkflowStore.getState();
     if (isSubmittingRef.current || !workflow.ready || workflow.finishAttempt ||
         (!retry && workflow.processing)) return;
@@ -163,7 +163,7 @@ export default function MappingPage() {
         attempt.requestId, 'unknown', 'pending', { flightId, claimedFlightId: null }
       )) return;
     } else {
-      const name = mapNameInput.trim();
+      const name = (nameOverride ?? mapNameInput).trim();
       if (!name || workflow.session || workflow.startAttempt) return;
       attempt = {
         name,
@@ -243,6 +243,71 @@ export default function MappingPage() {
 
   function retryUncertainStart() {
     void submitStartMapping(true);
+  }
+
+  async function startNewAfterUnknown() {
+    const workflowAtClick = useMappingWorkflowStore.getState();
+    const previousStart = workflowAtClick.startAttempt?.phase === 'unknown'
+      ? workflowAtClick.startAttempt : null;
+    const previousStop = workflowAtClick.stopAttempt?.phase === 'unknown'
+      ? workflowAtClick.stopAttempt : null;
+    const previousName = previousStart?.name ?? workflowAtClick.session?.name;
+    if (isSubmittingRef.current || !isCoordinatorReady ||
+        (!previousStart && !previousStop) || !previousName) return;
+    isSubmittingRef.current = true;
+    setStartPending(true);
+    setLocalActionError(null);
+    setMapNameInput(previousName);
+    let readyForNewStart = false;
+    try {
+      const active = await client.getActiveMappingSession();
+      const current = useMappingWorkflowStore.getState();
+      if (previousStart && current.startAttempt?.requestId !== previousStart.requestId) return;
+      if (previousStop && current.stopAttempt?.requestId !== previousStop.requestId) return;
+      if (previousStop && active.session &&
+          active.session.mappingSessionId !== previousStop.mappingSessionId) {
+        current.finishStop({
+          requestId: previousStop.requestId,
+          mappingSessionId: previousStop.mappingSessionId,
+          stopDelivery: 'unknown',
+        });
+        current.replaceRecoveredSession(active.session);
+        throw new Error('Một phiên mapping khác đang hoạt động. Kiểm tra phiên này trước khi tạo phiên mới.');
+      }
+      if (active.session) {
+        const oldSessionId = active.session.mappingSessionId;
+        try {
+          await client.stopMapping({
+            mappingSessionId: oldSessionId,
+            requestId: mappingRequestId('req-stop-before-new'),
+          });
+        } catch (stopError) {
+          // The STOP reply may have been lost after the DB session closed.
+          const checked = await client.getActiveMappingSession().catch(() => null);
+          if (!checked || checked.session?.mappingSessionId === oldSessionId) throw stopError;
+        }
+        const checked = await client.getActiveMappingSession();
+        if (checked.session) {
+          useMappingWorkflowStore.getState().replaceRecoveredSession(checked.session);
+          throw new Error('Phiên mapping trước vẫn đang hoạt động. Hãy Dừng phiên đó trước.');
+        }
+      }
+      const workflow = useMappingWorkflowStore.getState();
+      if (previousStart && !workflow.abandonUnknownStart(previousStart.requestId)) return;
+      if (previousStop && !workflow.finishStop({
+        requestId: previousStop.requestId,
+        mappingSessionId: previousStop.mappingSessionId,
+        stopDelivery: 'unknown',
+      })) return;
+      workflow.replaceRecoveredSession(null);
+      readyForNewStart = true;
+    } catch (error) {
+      setLocalActionError(error?.message || 'Chưa kiểm tra được phiên mapping trước.');
+    } finally {
+      isSubmittingRef.current = false;
+      setStartPending(false);
+    }
+    if (readyForNewStart) void submitStartMapping(false, previousName);
   }
 
   async function submitStopMapping(retry = false) {
@@ -462,24 +527,38 @@ export default function MappingPage() {
                 </Typography>
                 {startUnknown && (
                   <Alert severity="warning" sx={{ mt: 1.5 }} action={
-                    <Button data-testid="mapping-start-retry-button"
-                      disabled={startPending || !isCoordinatorReady}
-                      onClick={retryUncertainStart}>
-                      Lấy lại kết quả cùng yêu cầu
-                    </Button>
+                    <Stack direction="column" spacing={0.5}>
+                      <Button data-testid="mapping-start-new-button"
+                        disabled={startPending || !isCoordinatorReady}
+                        onClick={() => { void startNewAfterUnknown(); }}>
+                        Bắt đầu phiên mới
+                      </Button>
+                      <Button data-testid="mapping-start-retry-button"
+                        disabled={startPending || !isCoordinatorReady}
+                        onClick={retryUncertainStart}>
+                        Lấy lại kết quả cũ
+                      </Button>
+                    </Stack>
                   }>
-                    Chưa xác định kết quả bắt đầu mapping. Lấy lại kết quả trước khi tạo yêu cầu mới.
+                    Chưa xác định kết quả bắt đầu mapping. Bạn có thể tạo phiên mới; HMI sẽ kiểm tra và gửi STOP cho phiên cũ nếu còn hoạt động.
                   </Alert>
                 )}
                 {stopUnknown && (
                   <Alert severity="warning" sx={{ mt: 1.5 }} action={
-                    <Button data-testid="mapping-stop-retry-button"
-                      disabled={stopPending || !isCoordinatorReady}
-                      onClick={retryUncertainStop}>
-                      Lấy lại kết quả Dừng
-                    </Button>
+                    <Stack direction="column" spacing={0.5}>
+                      <Button data-testid="mapping-stop-new-button"
+                        disabled={startPending || stopPending || !isCoordinatorReady}
+                        onClick={() => { void startNewAfterUnknown(); }}>
+                        Bắt đầu phiên mới
+                      </Button>
+                      <Button data-testid="mapping-stop-retry-button"
+                        disabled={startPending || stopPending || !isCoordinatorReady}
+                        onClick={retryUncertainStop}>
+                        Lấy lại kết quả Dừng
+                      </Button>
+                    </Stack>
                   }>
-                    Chưa xác định kết quả Dừng. Gửi lại cùng ID yêu cầu để tránh đóng nhầm phiên mới.
+                    Chưa xác định kết quả Dừng. Bạn có thể lấy lại kết quả hoặc bắt đầu phiên mới sau khi HMI kiểm tra phiên cũ.
                   </Alert>
                 )}
               </CardContent>

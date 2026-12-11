@@ -107,7 +107,6 @@ function createHarness({ connected = false, mapNameAccepted = true, onUpdateJob 
     const sharedRobotState = createBackendRobotState();
     const mappingDriveGate = createMappingDriveGate();
     const motionGate = createMotionAdmissionGate();
-    let stopTicket = null;
     const sent = [];
     const advertised = [];
     let transportConnected = connected;
@@ -142,7 +141,6 @@ function createHarness({ connected = false, mapNameAccepted = true, onUpdateJob 
         sharedRobotState, spec, client: statusClient, now: () => now,
         setEvery: () => null, clearEvery: () => {}, ownsClient: false,
     });
-    const starts = [];
     const slamCommand = {
         isReady: () => transportConnected,
         publishStart(name) {
@@ -153,7 +151,6 @@ function createHarness({ connected = false, mapNameAccepted = true, onUpdateJob 
     };
     const mappingService = createMappingService({
         pool, mapPersistence: null,
-        adapter: { startMapping: id => starts.push(id), finishMapping: () => {} },
         motionGate, mappingDriveGate,
         assertMappingFinishSafe: () => {}, sharedRobotState,
         jobService: { updateJob: async (_pool, _id, { status }) => {
@@ -161,14 +158,13 @@ function createHarness({ connected = false, mapNameAccepted = true, onUpdateJob 
             return { status };
         } },
         slamCommand,
-        requestControlStop: async () => { stopTicket = motionGate.beginStop(); },
-        allowMappingRestartAfterStop: () => motionGate.allowMappingRestart(stopTicket),
+        requestControlStop: async () => { motionGate.beginStop(); },
         getStartObservation: () => ({ connected: transportConnected, connectionEpoch,
             odomSequence: rosStatus.getPoseObservationSequence(), mapSequence, mapRevision }),
     });
     rosStatus.start();
     return {
-        pool, sharedRobotState, mappingDriveGate, motionGate, sent, advertised, starts,
+        pool, sharedRobotState, mappingDriveGate, motionGate, sent, advertised,
         mappingService, rosStatus, spec, statusClient,
         setConnected(value) { transportConnected = value; rosStatus.publish(); },
         setMapNameAccepted(value) { acceptsMapName = value; },
@@ -189,10 +185,25 @@ test('mapping Start rejects disconnected command transport before reserving work
             error => error.code === 'ROS_UNAVAILABLE' && error.status === 409,
         );
         assert.deepEqual(h.pool.committed, { requests: [], sessions: [], jobs: [] });
-        assert.deepEqual(h.starts, []);
         assert.deepEqual(h.sent, []);
         assert.equal(h.sharedRobotState.getSnapshot().mode, 'idle');
         assert.equal(h.mappingDriveGate.getState(), null);
+    } finally { h.dispose(); }
+});
+
+test('Start admits zero-velocity SLAM after an unconfirmed prior STOP', async () => {
+    const h = createHarness({ connected: true });
+    try {
+        h.motionGate.beginStop();
+        assert.throws(() => h.motionGate.enter(), error => error.code === 'MOTION_ADMISSION_BLOCKED');
+        const accepted = await h.mappingService.startMapping(
+            { name: 'After stop', requestId: 'start-stop-pending' }, 'admin',
+        );
+        assert.equal(accepted.status, 'accepted');
+        assert.equal(h.mappingDriveGate.getState().mappingSessionId, accepted.mappingSessionId);
+        assert.deepEqual(h.sent.map(({ topic }) => topic), ['/map_name', '/cmd_in']);
+        assert.deepEqual(h.sent[1].msg.joystick, { v_m: 0, v_rad: 0 });
+        assert.throws(() => h.motionGate.enter(), error => error.code === 'MOTION_ADMISSION_BLOCKED');
     } finally { h.dispose(); }
 });
 
@@ -207,7 +218,6 @@ test('mapping Start with no /odom sends /map_name before one zero-velocity SLAM 
         assert.equal(h.pool.committed.requests.length, 1);
         assert.deepEqual(h.pool.committed.sessions.map(session => session.name), ['Tang 1']);
         assert.equal(h.pool.committed.jobs.length, 1);
-        assert.deepEqual(h.starts, [accepted.mappingSessionId]);
         assert.equal(h.sharedRobotState.getSnapshot().rosConnected, false);
         assert.equal(h.mappingDriveGate.getState().mappingSessionId, accepted.mappingSessionId);
         assert.deepEqual(h.advertised.map(({ topic, type }) => ({ topic, type })), [

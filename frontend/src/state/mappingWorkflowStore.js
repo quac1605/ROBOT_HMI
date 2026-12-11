@@ -227,6 +227,23 @@ export const useMappingWorkflowStore = create((set) => ({
   clearStartAttempt: (requestId) => set((state) =>
     state.startAttempt?.requestId === requestId ? { startAttempt: null } : {}),
 
+  abandonUnknownStart: (requestId) => {
+    let abandoned = false;
+    set((state) => {
+      if (state.startAttempt?.requestId !== requestId ||
+          state.startAttempt.phase !== 'unknown' || state.session) return {};
+      abandoned = true;
+      return {
+        startAttempt: null,
+        trackedOperation: state.trackedOperation?.requestId === requestId
+          ? null : state.trackedOperation,
+        processing: false,
+        lastError: null,
+      };
+    });
+    return abandoned;
+  },
+
   beginFinishAttempt: (attempt) => {
     let started = false;
     set((state) => {

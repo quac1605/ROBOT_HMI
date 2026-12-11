@@ -721,6 +721,23 @@ Kỳ vọng SAN chứa chính <code>IP Address:&lt;HMI_LAN_IP&gt;</code>. LAN br
 
 ## 5. Khởi động đồng thời, đúng một instance mỗi vai trò
 
+Sau khi hoàn tất cài đặt, có thể chạy năm nhóm web S/R/A/B/C bằng **một
+terminal** (thay IP và domain đã xác nhận). Trên máy mới, truyền đường dẫn
+overlay camera thực tế qua `HMI_CAMERA_SETUP`:
+
+~~~bash
+cd "$HOME/ROBOT_HMI"
+export ROS_DOMAIN_ID=ID_THUC_TE
+HMI_CAMERA_SETUP="$HOME/ros2_amr_UI/install/setup.bash" \
+HMI_LAN_IP=IP_LAN_THUC_TE bash tools/run_hmi_stack.sh
+~~~
+
+`Ctrl+C` dừng các tiến trình do script mở; camera publisher đang chạy được
+dùng lại. Script không chạy listener SLAM trên robot hoặc node gesture ngoài
+repository; khởi động chúng theo hướng dẫn riêng. Các lệnh terminal bên dưới
+dùng khi cần chạy/chẩn đoán từng thành phần, không chạy song song với script
+tổng.
+
 Điền <code>ROS_DOMAIN_ID</code> đúng robot cho **mọi terminal ROS** và terminal web/backend; cùng RMW/DDS nếu hệ robot có cấu hình riêng. Nếu chưa xác nhận domain/mạng, chỉ kiểm lint/build; không kết luận tích hợp ROS đã đạt. Các lệnh dưới đây là tiến trình foreground trong terminal riêng, log hiển thị tại terminal đó. PostgreSQL được systemd quản lý; xem <code>journalctl -u postgresql</code> khi cần. Hiện **không đề xuất tự khởi động HMI sau reboot**: script LAN chạy Vite dev server, chưa có bộ service giám sát đủ camera/bridge/gateway và ref/hardware còn chưa xác nhận. Sau reboot, mở lại các terminal theo thứ tự này.
 
 Trước khi mở thêm camera/bridge/media, kiểm tiến trình và cổng để tránh trùng node hoặc <code>EADDRINUSE</code>:

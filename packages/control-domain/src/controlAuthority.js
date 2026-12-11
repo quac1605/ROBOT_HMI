@@ -407,15 +407,6 @@ export function createControlAuthority({
 
     return {
         assertMappingFinishSafe,
-        allowMappingRestartAfterStop(requestId) {
-            // This only opens admission for a new zero-velocity SLAM command.
-            // The stop state, motion inhibit and teleop guards remain pending
-            // until a fresh source observation confirms the stop.
-            if (stopState?.requestId !== requestId) return false;
-            if (stopState.status === 'confirmed') return true;
-            if (activeStopContext?.requestId !== requestId || !activeStopContext.active) return false;
-            return motionGate.allowMappingRestart(activeStopContext.ticket);
-        },
         createSession(customId, { stopOnly = false } = {}) {
             assertUsable();
             const sid = customId || uuid();

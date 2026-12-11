@@ -176,8 +176,6 @@ export function createRobotRuntime({
         requestControlStop: requestId => controlAuthority.requestStop({
             requestId, keepMode: true,
         }, mappingStopSubject),
-        allowMappingRestartAfterStop: requestId =>
-            controlAuthority.allowMappingRestartAfterStop(requestId),
         getStartObservation: () => ({
             connected: gateway.isConnected(),
             connectionEpoch: gateway.getConnectionEpoch(),

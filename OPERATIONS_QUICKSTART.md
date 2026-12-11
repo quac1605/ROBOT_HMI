@@ -1,5 +1,10 @@
 # Chạy và kiểm tra ROBOT_HMI — cập nhật 23/11/2026
 
+Để mở toàn bộ web LAN, camera, rosbridge và gateway bằng một terminal sau khi
+hoàn tất cài đặt, chạy `HMI_LAN_IP=<IP_LAN> bash tools/run_hmi_stack.sh` từ
+root repository. Script không chạy listener SLAM trên robot; xem
+[hướng dẫn khởi động mục 5](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#5-khởi-động-toàn-bộ-web-bằng-một-terminal).
+
 Hướng dẫn này mô tả source hiện tại sau đợt rà soát 11–13/11. Cài hệ điều hành/ROS/PostgreSQL trên máy mới theo [hướng dẫn cài đặt](HUONG_DAN_CAI_DAT_MAY_TIN_MOI.md); camera/LAN chi tiết theo [hướng dẫn khởi động](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md). Không cần migration mới cho thay đổi chọn/xóa bản đồ. Giữ dữ liệu DB, `DATA_DIR`, file YAML/PGM/rtabmap.db và cấu hình riêng của máy khi chuyển máy.
 
 ## 1. Chọn đúng Node và cài package
