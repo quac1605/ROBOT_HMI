@@ -10,6 +10,10 @@
  */
 
 export const API_MANIFEST = Object.freeze({
+  sendLift: Object.freeze({
+    type: 'http', method: 'POST', path: '/api/control/lift', successStatus: 200,
+    description: 'Phiên đăng nhập gửi status UP/DOWN độc lập với manual qua /lift (std_msgs/msg/String); sent không phải ACK robot.',
+  }),
   // ==========================================
   // 1. AUTHENTICATION & SESSION MANAGEMENT
   // ==========================================

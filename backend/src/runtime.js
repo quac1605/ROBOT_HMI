@@ -22,6 +22,7 @@ import { createRosbridgeGateway } from './ros/rosbridgeGateway.js';
 import { createRosMapService } from './ros/rosMapService.js';
 import { createFilesystemMapCatalog } from './services/filesystemMapCatalog.js';
 import { createSelectedMapService } from './services/selectedMapService.js';
+import { createLiftService } from './services/liftService.js';
 
 function createInitialRobotState() {
     return {
@@ -93,6 +94,7 @@ export function createRobotRuntime({
         },
     });
     const { cmdInService, slamCommand, rosStatusService } = gateway;
+    const liftService = createLiftService({ publishLift: gateway.publishLift, lifecycle });
 
     const adapter = createRosRobotAdapter({
         rosStatusService, cmdInService, isConnected: gateway.isConnected,
@@ -221,8 +223,10 @@ export function createRobotRuntime({
         missionService: missionServiceInstance,
         cameraService,
         cmdInService,
+        liftService,
         rosStatusService,
         dispose() {
+            liftService.dispose();
             cameraService.dispose();
             mapGridService.dispose();
             rosMapService.dispose();

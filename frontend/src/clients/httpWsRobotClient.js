@@ -27,6 +27,8 @@ import {
     TeleopVelocityMessageSchema,
     ControlEventEnvelopeSchema,
     GetControlStateResponseSchema,
+    SendLiftRequestSchema,
+    SendLiftResponseSchema,
 } from '@robot-hmi/contracts/control';
 import {
     CameraQuerySchema,
@@ -640,6 +642,17 @@ export function createHttpWsRobotClient(options = {}) {
                 body: JSON.stringify(dto),
             });
             return RequestStopResponseSchema.parse(res);
+        },
+
+        async sendLift(raw) {
+            requireAuthenticated();
+            const dto = SendLiftRequestSchema.parse(raw);
+            const res = await transport.request('/api/control/lift', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(dto),
+            });
+            return SendLiftResponseSchema.parse(res);
         },
 
         sendVelocity(raw) {

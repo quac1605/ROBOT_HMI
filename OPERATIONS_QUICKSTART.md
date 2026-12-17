@@ -1,4 +1,12 @@
-# Chạy và kiểm tra ROBOT_HMI — cập nhật 23/11/2026
+# Chạy và kiểm tra ROBOT_HMI — cập nhật 11/12/2026
+
+Nâng hạ: backend advertise `/lift` kiểu `std_msgs/msg/String` trên rosbridge
+hiện có. Đăng nhập rồi bấm Lên/Xuống gửi `data: UP`/`data: DOWN` một lần.
+Nâng hạ độc lập với manual, joystick, camera và `/odom`; không cần lease lái.
+Sau cập nhật, khởi động lại backend và tải lại frontend (build lại nếu triển
+khai production). Không cần migration, cổng, biến môi trường hay message ROS
+mới. Cách kiểm và giới hạn không có STOP/ACK nâng hạ ở
+[mục 7.3 hướng dẫn khởi động](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#73-hai-nút-lênxuống-và-topic-lift).
 
 Để mở toàn bộ web LAN, camera, rosbridge và gateway bằng một terminal sau khi
 hoàn tất cài đặt, chạy `HMI_LAN_IP=<IP_LAN> bash tools/run_hmi_stack.sh` từ

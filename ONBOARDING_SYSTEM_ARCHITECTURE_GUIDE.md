@@ -1,5 +1,64 @@
 # ROBOT_HMI — Hướng dẫn kiến trúc, luồng ROS 2 và đọc hiểu source
 
+## Hướng dẫn source hiện hành — 11/12/2026
+
+Đọc phần này trước; báo cáo tháng 10 được giữ bên dưới để tra cứu lịch sử.
+Ứng dụng hiện chỉ dùng ROS thật, không có mock/fallback. Các thành phần chính:
+
+| Lớp | Source | Trách nhiệm |
+| --- | --- | --- |
+| Giao diện | `frontend/src/components/control/NavigationControlPanel.jsx` | Switch manual, joystick, hai nút Lên/Xuống, thông báo kết quả gửi |
+| Client | `frontend/src/clients/httpWsRobotClient.js`, `remoteTransport.js` | HTTP cùng origin với session/CSRF, WebSocket và binding của tab |
+| Contract | `packages/contracts/src/control.js`, `apiManifest.js` | Schema request/response và metadata API, dùng chung frontend/backend |
+| HTTP control | `backend/src/control/controlRouter.js` | Xác thực session, CSRF, owner binding trước khi gọi authority cho joystick |
+| Nâng hạ độc lập | `backend/src/routes/liftRouter.js`, `backend/src/services/liftService.js` | Xác thực phiên HTTP/CSRF, chống gửi trùng và phát lệnh nâng hạ, không yêu cầu manual |
+| Quyền điều khiển | `packages/control-domain/src/controlAuthority.js`, `controlLeaseCore.js` | Một owner manual, deadline/token, guard ROS và chống gửi trùng request |
+| Runtime | `backend/src/runtime.js` | Nối liftService với publisher thật bằng `publishLift: gateway.publishLift` |
+| ROS gateway | `backend/src/ros/rosbridgeGateway.js`, `rosbridgeClient.js` | Một socket rosbridge dùng chung, đăng ký topic trước khi start |
+
+Browser không nối trực tiếp cổng rosbridge. Lệnh di chuyển vẫn đi qua
+`/cmd_in`; trạng thái/vận tốc đo đến từ `/odom`, không suy ra từ lệnh.
+`/map` đi qua worker rclpy; video đi qua gateway H.264/MediaMTX/WHEP.
+Xem [hợp đồng ROS](readme_ros.md) và [khởi động](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md).
+
+### Luồng nâng hạ `/lift`
+
+1. Người dùng đã đăng nhập bấm **Lên** hoặc **Xuống** trực tiếp, không cần
+   bật manual. Hai nút độc lập với joystick, lease, camera và dữ liệu `/odom`;
+   chỉ khóa trong lúc request đang chờ. Mỗi click gửi một lệnh, giữ phím không lặp.
+2. Panel gọi `client.sendLift()` qua `POST /api/control/lift` với
+   `{requestId, status}`; `status` chỉ được là `UP` hoặc `DOWN`, phân biệt
+   hoa/thường. Transport thêm cookie/CSRF, không cần header owner của tab,
+   WebSocket, leaseId hoặc freshnessToken; không tự retry POST.
+3. Router kiểm phiên đăng nhập hiện hành và CSRF rồi gọi `liftService.send()`.
+   Service có registry chống gửi trùng riêng: cùng session/requestId/payload
+   trả kết quả cũ, không publish lần hai; cùng ID nhưng khác payload bị từ chối.
+   Registry được dọn khi thu hồi phiên và khi dispose. Nếu đầy, HTTP trả
+   `429 LIFT_REQUEST_CAPACITY`, không gọi dừng hoặc thay đổi quyền lái.
+   Không kiểm mode, nhiệm vụ, stop của joystick, camera hay `/odom`; rosbridge
+   phải kết nối để gửi. Không nhận/trả/gia hạn lease và không ghi `/cmd_in`.
+4. Gateway phát `/lift`, kiểu **`std_msgs/msg/String`**, payload **`{data: status}`**.
+   Ví dụ rosbridge: `{"op":"publish","topic":"/lift","msg":{"data":"UP"}}`.
+   `status` là tên biến trong API web; trường ROS chuẩn tên là `data`, không
+   phải JSON được nhét vào chuỗi. Không thêm message tùy chỉnh hoặc sửa node robot.
+5. HTTP 200 trả `{requestId, status: "UP"|"DOWN", delivery: "sent"}` chỉ xác nhận
+   backend đã gửi vào socket rosbridge, không phải ACK subscriber/robot.
+   Giao diện báo chưa có phản hồi cơ cấu. Mất HTTP response báo kết quả chưa rõ,
+   không tự gửi lại. Mất ROS bị từ chối; reconnect chỉ advertise lại `/lift`,
+   không giữ hàng đợi, latch hoặc phát lại lệnh cũ.
+
+Giao thức `/lift` chỉ có UP/DOWN: nhả nút, tắt manual hay **Yêu cầu dừng** không
+phát lệnh dừng nâng hạ. Nút dừng hiện có vẫn xử lý `/cmd_in`. Subscriber trên
+robot sẽ được phát triển riêng; trạng thái hoàn thành, hành trình và dừng cơ
+cấu chưa có trong contract này.
+
+Kiểm tra build/lint bằng lệnh trong quickstart. Kiểm thử ROS tự động chỉ đọc
+nguồn thật (`npm run test:ros-live --prefix backend`), không bấm nút hoặc phát
+lệnh. Kiểm đường `/lift` khi vận hành theo mục 7.3 của hướng dẫn khởi động;
+build/lint đạt không chứng minh robot đã nhận hay thực hiện lệnh.
+
+## Báo cáo kiến trúc lịch sử (tháng 10/2026)
+
 > **Tài liệu lịch sử, rà soát lại nhãn ngày 23/11/2026.** Nội dung bên dưới
 > mô tả checkout tháng 10/2026 và bổ sung trước 18/11, không phải cấu hình chạy
 > hiện tại. Mock/VP8/luồng mission cũ đã thay đổi. Dùng

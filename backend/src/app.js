@@ -14,6 +14,7 @@ import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
 import { createAuthRouter } from './auth/authRouter.js';
 import { createControlRouter } from './control/controlRouter.js';
+import { createLiftRouter } from './routes/liftRouter.js';
 import { createMapsRouter } from './routes/mapsRouter.js';
 import { createRosMapRouter } from './routes/rosMapRouter.js';
 import { createMappingRouter } from './routes/mappingRouter.js';
@@ -173,6 +174,9 @@ export function createApp({
         // 1. Auth Router (/api/auth)
         const authRouter = createAuthRouter({ config, passport, lifecycle });
         app.use('/api/auth', authRouter);
+
+        // Nâng hạ dùng phiên HTTP, độc lập với quyền lái và WebSocket của tab.
+        app.use('/api/control/lift', createLiftRouter({ lifecycle, liftService: robotRuntime?.liftService }));
 
         // 2. Control Router (/api/control)
         const authority = controlAuthority || robotRuntime?.controlAuthority;

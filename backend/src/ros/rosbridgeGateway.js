@@ -1,6 +1,7 @@
 /** One rosbridge connection for robot commands and status topics. */
 import { StartMappingRequestSchema } from '@robot-hmi/contracts/mapping';
 import { CMD_IN_TOPIC, CMD_IN_ROS_TYPE, buildCmdInMessage, toRosCmdIn } from '@robot-hmi/contracts/cmdIn';
+import { LIFT_TOPIC, LIFT_ROS_TYPE, LiftStatusSchema } from '@robot-hmi/contracts/control';
 import { createCmdInService } from '../services/cmdInService.js';
 import { createRosStatusService } from '../services/rosStatusService.js';
 import { createRosbridgeClient } from './rosbridgeClient.js';
@@ -23,7 +24,13 @@ export function createRosbridgeCommandGateway({ client, onReconnect = null }) {
     });
     client.advertise(MAP_NAME_TOPIC, { type: MAP_NAME_ROS_TYPE });
     client.advertise(SELECTED_MAP_TOPIC, { type: SELECTED_MAP_ROS_TYPE });
+    // Không latch/replay: chỉ phát khi người vận hành bấm nút.
+    client.advertise(LIFT_TOPIC, { type: LIFT_ROS_TYPE });
     return {
+        publishLift(status) {
+            if (disposed) return false;
+            return client.publish(LIFT_TOPIC, { data: LiftStatusSchema.parse(status) });
+        },
         publishCmdIn(message) {
             if (disposed) return false;
             return client.publish(CMD_IN_TOPIC, toRosCmdIn(message));
@@ -84,6 +91,7 @@ export function createRosbridgeGateway({
     return {
         cmdInService, rosStatusService, slamCommand,
         publishSelectedMap: name => commands?.publishSelectedMap(name) === true,
+        publishLift: status => commands?.publishLift(status) === true,
         hasClient: Boolean(client),
         isConnected: () => client?.isConnected() === true,
         getConnectionEpoch: () => client?.getConnectionEpoch() ?? 0,

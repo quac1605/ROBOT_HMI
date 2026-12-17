@@ -99,7 +99,7 @@ export function NavigationControlProvider({ children }) {
       // Cần hủy cả acquire đang chờ, kể cả người dùng chưa giữ joystick.
       // Response muộn vẫn được pageLeaseIntent release đúng ID đã nhận.
       if (current.selectedCameraId !== previous.selectedCameraId ||
-          current.selectedGeneration !== previous.selectedGeneration) intent.abandon();
+        current.selectedGeneration !== previous.selectedGeneration) intent.abandon();
       if (!current.lease && previous.lease) intent.forgetRevokedLease();
     });
     return () => {
@@ -273,25 +273,81 @@ export function NavigationControlToolbar({
 }
 
 export default function NavigationControlPanel() {
+  const client = useRobotClient();
   const { joystickEnabled, start, update, stop, joystickFocusRef } = useContext(NavigationControlContext);
+  const pendingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const [liftPending, setLiftPending] = useState(false);
+  const [liftFeedback, setLiftFeedback] = useState(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  async function commandLift(status) {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setLiftPending(true);
+    setLiftFeedback(null);
+    try {
+      await client.sendLift({ requestId: crypto.randomUUID(), status });
+      if (mountedRef.current) setLiftFeedback({
+        severity: 'info',
+        message: `Đã gửi lệnh ${status === 'UP' ? 'nâng' : 'hạ'}. Chưa có phản hồi từ cơ cấu.`,
+      });
+    } catch (error) {
+      if (mountedRef.current) setLiftFeedback({
+        severity: 'error',
+        message: ['REQUEST_TIMEOUT', 'NETWORK_ERROR', 'OPERATION_SUPERSEDED'].includes(error.code)
+          ? 'Chưa xác định lệnh nâng hạ đã được gửi hay chưa. Kiểm tra cơ cấu trước khi gửi lại.'
+          : error.code === 'ROS_UNAVAILABLE'
+            ? 'Không gửi được lệnh nâng hạ: mất kết nối ROS.'
+            : 'Không gửi được lệnh nâng hạ. Kiểm tra kết nối và phiên đăng nhập.',
+      });
+    } finally {
+      pendingRef.current = false;
+      if (mountedRef.current) setLiftPending(false);
+    }
+  }
 
   return (
     <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, width: '100%', boxSizing: 'border-box' }}
       data-testid="navigation-control-panel">
       <Stack spacing={1}>
         <Typography variant="subtitle2">Điều khiển thủ công</Typography>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Stack direction="row" spacing={0.5} useFlexGap sx={{ alignItems: 'center' }}>
           <Box sx={{ flexShrink: 0 }}>
             <VirtualJoystick disabled={!joystickEnabled} start={start} update={update} stop={stop}
               testId="navigation-joystick" focusRef={joystickFocusRef} />
           </Box>
-          <Stack spacing={0.75} sx={{ minWidth: 0 }}>
-            <Typography variant="caption">W/A/S/D hoặc mũi tên: giữ để lái. Space: dừng.</Typography>
-            <Typography variant="caption" color="text.secondary">
-              Chọn camera tùy ý. Hướng lái theo robot.
+          <Stack spacing={1} role="group" aria-label="Điều khiển nâng hạ"
+            sx={{ flex: 1, minWidth: 0, maxWidth: 180, ml: 'auto' }}>
+            <Typography variant="caption" align="center" sx={{ fontWeight: 600 }}>
+              Nâng hạ
             </Typography>
+            {[
+              { direction: 'up', label: 'Lên', arrow: '↑', status: 'UP' },
+              { direction: 'down', label: 'Xuống', arrow: '↓', status: 'DOWN' },
+            ].map(({ direction, label, arrow, status }) => (
+              <Tooltip key={direction} describeChild
+                title={liftPending ? 'Đang gửi lệnh…' : `Gửi lệnh ${label.toLowerCase()}`}>
+                <Box component="span" sx={{ display: 'block', width: '100%' }}>
+                  <Button fullWidth disabled={liftPending} variant="outlined"
+                    data-testid={`navigation-lift-${direction}`}
+                    onClick={() => { void commandLift(status); }}
+                    onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+                    startIcon={<Box component="span" aria-hidden="true">{arrow}</Box>}
+                    sx={{ minHeight: 44, borderRadius: 1.5, textTransform: 'none', fontWeight: 600 }}>
+                    {label}
+                  </Button>
+                </Box>
+              </Tooltip>
+            ))}
           </Stack>
         </Stack>
+        {liftFeedback && <Alert severity={liftFeedback.severity} role="status"
+          data-testid="navigation-lift-feedback">{liftFeedback.message}</Alert>}
       </Stack>
     </Paper>
   );

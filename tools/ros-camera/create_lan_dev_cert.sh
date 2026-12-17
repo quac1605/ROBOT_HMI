@@ -35,10 +35,16 @@ if [[ -e "${KEY}" || -e "${CERT}" ]]; then
   exit 1
 fi
 umask 077
-openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 30 \
+# X.509 requires an expiry date; use the last representable year for LAN use.
+validity_days="$(python3 - <<'PY'
+from datetime import date, datetime, timezone
+print((date(9999, 12, 31) - datetime.now(timezone.utc).date()).days)
+PY
+)"
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "${validity_days}" \
   -keyout "${KEY}" -out "${CERT}" \
   -subj '/CN=robot-hmi-lan-development' \
   -addext "subjectAltName=IP:${LAN_IP},IP:127.0.0.1,DNS:localhost"
 chmod 600 "${KEY}"
 echo "LAN development certificate created for ${LAN_IP}."
-openssl x509 -in "${CERT}" -noout -fingerprint -sha256
+openssl x509 -in "${CERT}" -noout -dates -fingerprint -sha256

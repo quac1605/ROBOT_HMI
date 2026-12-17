@@ -71,6 +71,20 @@ export const RequestStopResponseSchema = z.object({
     status: z.literal('accepted'),
 }).strict();
 
+// Lệnh rời rạc cho cơ cấu nâng hạ; status là biến API, std_msgs/String dùng data.
+export const LIFT_TOPIC = '/lift';
+export const LIFT_ROS_TYPE = 'std_msgs/msg/String';
+export const LiftStatusSchema = z.enum(['UP', 'DOWN']);
+export const SendLiftRequestSchema = z.object({
+    requestId: Id,
+    status: LiftStatusSchema,
+}).strict();
+export const SendLiftResponseSchema = z.object({
+    requestId: Id,
+    status: LiftStatusSchema,
+    delivery: z.literal('sent'),
+}).strict();
+
 // --- Velocity command (gửi mỗi 50ms khi đang lái) ---
 // sequence: số thứ tự tăng dần của command velocity (KHÁC với sequence trong stream envelope)
 // freshnessToken: UUID do server cấp qua heartbeat, hết hạn sau 500ms

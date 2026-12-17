@@ -1,6 +1,6 @@
 # Khởi động ROBOT_HMI, xem camera, `/gesture`, bản đồ `/map` và vị trí `/odom` trong LAN
 
-> Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026: chỉ dùng dữ liệu ROS 2 thật. Camera nguồn 15 FPS,
+> Hướng dẫn cập nhật 11/12/2026: thêm nâng hạ `/lift` (mục 7.3), chỉ dùng dữ liệu ROS 2 thật. Camera nguồn 15 FPS,
 > gateway mã hóa H.264 bằng GPU Intel (phương án C + D). Xem
 > [cấu hình camera](tools/ros-camera/README.md) và [kết quả kiểm chứng](tools/ros-camera/VALIDATION.md).
 
@@ -17,7 +17,7 @@ thay đổi, kiểm lại IP trước khi chạy.
 `remote` và `ROS_MAP_ENABLED=true`; `ROSBRIDGE_URL` bắt buộc. Không còn
 client/adapter mô phỏng, video demo hoặc dữ liệu tự sinh khi mất ROS.
 Vị trí và vận tốc đo lấy từ `/odom`; thiếu vận tốc hợp lệ sẽ trả `null`.
-Các lệnh `/cmd_in`, `/map_name`, `/selected_map` gửi qua rosbridge là lệnh thật.
+Các lệnh `/cmd_in`, `/map_name`, `/selected_map`, `/lift` gửi qua rosbridge là lệnh thật.
 Khi backend nối lại rosbridge, nó gửi `STOP` với joystick 0 và target rỗng.
 
 Mapping giữ ảnh gần nhất trong cùng phiên khi `/map` gián đoạn và báo dữ liệu
@@ -54,7 +54,7 @@ Node ROS phát /odom, /gesture, /tf, /tf_static ──> rosbridge_server :9090
 | ROS camera gateway | Cùng máy Ubuntu | Subscribe hai topic, kiểm metadata, mã hóa video. |
 | MediaMTX | Cùng máy Ubuntu | Nhận RTP trên loopback; cấp WebRTC video cho browser. |
 | Backend + worker `/map` | Cùng máy Ubuntu | Đăng nhập, API/WS, camera grant; subscribe `/map` liên tục khi backend chạy; lấy `/odom`, `/gesture` và TF qua rosbridge khi `ROSBRIDGE_URL` được đặt. |
-| rosbridge_server | Cùng máy Ubuntu | Một cầu WebSocket cục bộ cho backend đọc `/odom`, `/gesture`, `/tf`, `/tf_static` và phát `/cmd_in`, `/map_name`, `/selected_map`. |
+| rosbridge_server | Cùng máy Ubuntu | Một cầu WebSocket cục bộ cho backend đọc `/odom`, `/gesture`, `/tf`, `/tf_static` và phát `/cmd_in`, `/map_name`, `/selected_map`, `/lift`. |
 | Vite | Cùng máy Ubuntu | Phục vụ frontend qua HTTPS; proxy API/WS vào backend và WHEP vào MediaMTX. |
 | Browser | Máy Ubuntu hoặc máy khác trong LAN | Mở HMI, nhận WebRTC và xem ảnh bản đồ qua cùng Origin `5173`. |
 
@@ -382,7 +382,9 @@ openssl x509 -in "tools/ros-camera/.local/lan-${HMI_LAN_IP}.crt" \
 
 `subjectAltName` phải chứa IP hiện tại, ngày hết hạn còn hiệu lực. Ghi lại
 SHA-256 fingerprint để kiểm trên browser. Chứng chỉ development tự ký có hiệu
-lực 30 ngày và private key nằm trong thư mục Git bỏ qua. Nếu IP đổi, tạo cặp
+lực đến ngày 31/12/9999 (thực tế không cần gia hạn); private key nằm trong
+thư mục Git bỏ qua. Chứng chỉ cũ giữ nguyên hạn đến khi được cấp lại.
+Nếu IP đổi, tạo cặp
 file cho IP mới; không dùng chứng chỉ của IP cũ. Nếu **cùng IP nhưng chứng chỉ
 đã hết hạn**, script sẽ không ghi đè: dừng các dịch vụ HTTPS, lưu cặp file cũ
 vào thư mục riêng chỉ bạn đọc được, rồi tạo cặp mới:
@@ -1006,6 +1008,50 @@ một hướng: vận tốc tương ứng khác 0. Nhả tay: gói kế tiếp c
 bật switch lại. Tắt switch: gói `AUTO` với vận tốc 0. Bấm **Yêu cầu dừng**
 hoặc Space: gói `STOP` với vận tốc 0. Hãy thực hiện khi robot được phép nhận
 lệnh điều khiển.
+
+### 7.3. Hai nút Lên/Xuống và topic `/lift`
+
+Sau khi cập nhật source, khởi động lại backend Terminal A theo mục 5.3 và
+tải lại frontend. Với bản production, chạy `npm run build --prefix frontend`
+rồi triển khai lại `frontend/dist` theo cách phục vụ hiện có. Không chạy backend
+thứ hai. Không cần migration DB, biến môi trường, cổng mới hay build message
+mới cho `/lift`; giữ `ROSBRIDGE_URL` và rosbridge Terminal R hiện có. Overlay
+`robot_hmi_msgs` vẫn cần cho `/cmd_in` như trước.
+
+Mở terminal cùng ROS_DOMAIN_ID/RMW với rosbridge và quan sát:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 interface show std_msgs/msg/String
+ros2 topic info /lift -v
+ros2 topic echo /lift std_msgs/msg/String
+```
+
+Backend tự advertise `/lift` khi kết nối rosbridge. Kiểu phải là
+`std_msgs/msg/String`; terminal echo chờ tới khi có người bấm nút, không tự
+phát lệnh. Robot chưa có subscriber điều khiển vẫn quan sát được bằng echo.
+
+Khi thiết bị được phép nhận lệnh, đăng nhập và vào **Đi đến đích & trạng thái**.
+Bấm **Lên** một lần: echo nhận `data: UP`; bấm **Xuống**: nhận `data: DOWN`.
+Không cần bật manual: nâng hạ là module độc lập, không yêu cầu joystick,
+camera hoặc `/odom` sẵn sàng, không dùng lease/token của quyền lái.
+Biến API web tên `status`; ROS String có trường chuẩn `data`. Request chỉ có
+`requestId` và `status`, dùng session/CSRF hiện tại. Backend phải kết nối
+rosbridge để gửi lệnh. Không cần giữ nút, không gửi chuỗi JSON và không tự gửi
+lại sau reconnect. Thời hạn manual 15 giây không ảnh hưởng nâng hạ.
+
+Trong DevTools, `POST /api/control/lift` trả HTTP 200 và `delivery: "sent"` là
+backend đã gửi qua socket, chưa phải robot thực hiện thành công. Không có ACK,
+telemetry hay lệnh STOP cho cơ cấu nâng hạ. Nhả nút/tắt manual/nút **Yêu cầu
+dừng** không phát lệnh dừng trên `/lift`. Nếu kết quả gửi chưa rõ do mất mạng,
+kiểm tra cơ cấu trước khi chủ động gửi lệnh khác.
+
+Hai nút chỉ bị khóa trong lúc gửi request. Nếu HTTP báo `ROS_UNAVAILABLE`,
+kiểm rosbridge/ROSBRIDGE_URL; lỗi phiên đăng nhập cần đăng nhập lại. Nếu còn
+thấy yêu cầu bật manual hoặc API đòi leaseId/token, khởi động lại backend và
+nạp lại frontend mới. Nếu topic không tồn tại, kiểm backend đang chạy source
+mới và kết nối rosbridge. Backend không tạo subscriber hay bộ điều khiển cơ
+cấu trên robot.
 
 ## 8. Khi có lỗi, xem theo thứ tự
 

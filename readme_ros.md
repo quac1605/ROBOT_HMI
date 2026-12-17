@@ -1,6 +1,6 @@
 # ROBOT_HMI ↔ ROS 2: đầu vào, đầu ra và giao tiếp
 
-> Hướng dẫn cập nhật 23/11/2026 theo thay đổi ngày 18/11/2026: chỉ dùng ROS 2 thật; vận tốc đo từ `/odom.twist.twist`.
+> Hướng dẫn cập nhật 11/12/2026: thêm `/lift`; chỉ dùng ROS 2 thật; vận tốc đo từ `/odom.twist.twist`.
 > Camera giữ hai topic ảnh thô, nguồn 15 FPS, gateway H.264 bằng GPU Intel.
 > Xem [quickstart](OPERATIONS_QUICKSTART.md) và [camera](tools/ros-camera/README.md).
 
@@ -99,6 +99,16 @@ Tên đặt theo góc nhìn của robot: `in` là robot nhận, `out` là robot 
 | `/cmd_in` | `robot_hmi_msgs/msg/CmdIn` (message riêng, `ros2_ws/src/robot_hmi_msgs`) | backend `cmdInService` | Lệnh điều khiển: `target`, `mode`, `joystick`, `original_poss` |
 | `/map_name` | `std_msgs/msg/String` | backend `rosbridgeGateway` | Tên bản đồ người dùng nhập khi bắt đầu SLAM |
 | `/selected_map` | `std_msgs/msg/String` | backend `rosbridgeGateway` | Tên bản đồ đúng như hiển thị trên UI, ví dụ `Phòng_B2` |
+| `/lift` | `std_msgs/msg/String` | backend `rosbridgeGateway` | `data: UP` để nâng, `data: DOWN` để hạ; API web gọi biến này là `status` |
+
+`/lift` dùng chung socket `ROSBRIDGE_URL`. Mỗi lần bấm Lên/Xuống gửi một
+`POST /api/control/lift` có `requestId`, `status`, xác thực bằng session/CSRF.
+Nâng hạ độc lập với manual, lease, camera và `/odom`; chỉ cần rosbridge kết nối
+để publish. Không tác động quyền lái hoặc `/cmd_in`. HTTP 200 có
+`delivery: "sent"` chỉ là gửi vào rosbridge, không phải ACK robot. Không latch,
+queue hay replay UP/DOWN sau reconnect; không có STOP hoặc feedback cơ cấu.
+Không cần thêm message ROS hoặc node robot trong lần sửa web này. Xem
+[hướng dẫn kiểm topic, mục 7.3](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#73-hai-nút-lênxuống-và-topic-lift).
 
 Gateway camera chỉ đọc ảnh, không publish.
 
@@ -452,13 +462,15 @@ Tin rosbridge gửi về backend:
 | `/gesture` → backend | Theo node nguồn, không throttle | Quá 1000 ms → trạng thái mất tín hiệu |
 | backend → frontend (`robot.state`) | 10 Hz cố định (`publish_rate_hz`), kiêm heartbeat | Frontend tự báo dữ liệu cũ |
 | backend → `/cmd_in` | Chỉ khi có lệnh; khoảng 20 Hz khi giữ joystick (frontend gửi mỗi 50 ms) | Không phát định kỳ; khi không ai điều khiển, topic im lặng |
+| backend → `/lift` | Một gói UP/DOWN mỗi click hợp lệ | Không xếp hàng hoặc tự phát lại lệnh |
 
 Backend không có timer phát lại lệnh. Frontend gửi lệnh đều khi đang giữ quyền điều khiển, gồm lệnh zero khi chờ; watchdog phía robot cần xử lý trường hợp mất luồng lệnh.
 
 ### 5.3 Mất và nối lại kết nối rosbridge
 
 - Client thử nối lại sau `bridge.reconnect_ms` (2000 ms) cho tới khi được.
-- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/gesture`, `/tf`, `/tf_static`, `/cmd_in`, `/map_name` và `/selected_map`.
+- Sau mỗi lần nối, client gửi lại toàn bộ `subscribe` và `advertise`, gồm `/odom`, `/gesture`, `/tf`, `/tf_static`, `/cmd_in`, `/map_name`, `/selected_map` và `/lift`.
+- `/lift` chỉ advertise lại; không phát lại UP/DOWN đã gửi trước đó.
 - Gói `/cmd_in` phát trong lúc mất kết nối bị bỏ, không xếp hàng.
 - Khi bắt đầu hoặc nối lại kết nối, backend phát `STOP`, joystick `(0; 0)`, `target=[]` và xóa mode/target đang lưu trong `cmdInService`. Không phát lại lệnh `AUTO` hoặc `MANUAL` cũ; người dùng phải chọn mode hoặc gửi đích mới.
 
@@ -646,7 +658,7 @@ if __name__ == '__main__':
 | `backend/src/ros/occupancy_map_worker.py`, `backend/src/ros/rosMapService.js` | Subscribe `/map` qua DDS, tạo ảnh PNG và metadata có frame bản đồ hiện tại. |
 | `frontend/src/components/navigation/RosNavigationWorkspace.jsx`, `frontend/src/utils/rosMapPose.js` | Chọn pose đúng frame, kiểm độ mới/phạm vi lưới và hiển thị marker/hướng trên bản đồ ROS. |
 | `backend/src/services/cmdInService.js` | Chọn `mode` và dựng gói `/cmd_in`. |
-| `backend/src/ros/rosbridgeGateway.js` | Một điểm kết nối cho `/cmd_in`, `/map_name` và các topic trạng thái; gửi `STOP` với target rỗng mỗi khi rosbridge nối lại. |
+| `backend/src/ros/rosbridgeGateway.js` | Một điểm kết nối cho `/cmd_in`, `/map_name`, `/selected_map`, `/lift` và các topic trạng thái; chỉ `/cmd_in` gửi `STOP` với target rỗng mỗi khi rosbridge nối lại. |
 | `backend/src/ros/rosRobotAdapter.js` | Gửi lệnh qua `cmdInService`; nhận observation thật từ `/odom.twist.twist`, không mô phỏng chuyển động. |
 | `packages/control-domain/src/controlAuthority.js` | Hook `onStopRequested()` ở đầu mỗi lần dừng. |
 | `backend/src/runtime.js` | Tạo một client rosbridge từ `ROSBRIDGE_URL` bắt buộc, nối các phần trên với nhau. |
