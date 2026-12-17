@@ -200,6 +200,7 @@ export function NavigationControlProvider({ children }) {
 }
 
 export function NavigationControlToolbar({
+  hideFreeGoal = false,
   selectionMode, onSelectMode, canSelectInitial, canSelectGoal, initialPoseBlockReason, selectionStatus,
 }) {
   const {
@@ -237,12 +238,12 @@ export function NavigationControlToolbar({
               onClick={() => onSelectMode(selectionMode === 'initial' ? null : 'initial')}>
               Chọn điểm hiện tại
             </Button>
-            <Button size="small" variant={selectionMode === 'goal' ? 'contained' : 'outlined'}
+            {!hideFreeGoal && <Button size="small" variant={selectionMode === 'goal' ? 'contained' : 'outlined'}
               disabled={manualEnabled || !canSelectGoal} aria-pressed={selectionMode === 'goal'}
               data-testid="select-goal-pose"
               onClick={() => onSelectMode(selectionMode === 'goal' ? null : 'goal')}>
               Chọn điểm đích
-            </Button>
+            </Button>}
           </Stack>
           <Stack spacing={0.5} sx={{ minWidth: 180 }}>
             <Button color="error" variant="contained" size="small" onClick={manualStop} data-testid="manual-stop">

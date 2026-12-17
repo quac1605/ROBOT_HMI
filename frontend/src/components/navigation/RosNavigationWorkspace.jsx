@@ -7,7 +7,7 @@ import { useNavigationManualState } from '../control/NavigationControlContext.js
 import { useNavigationWorkflowStore } from '../../state/navigationWorkflowStore.js';
 
 export default function RosNavigationWorkspace({ model, selectionMode, initialPosition, onInitialPoseSelect, onGoalSelected,
-  hideRobotPose = false }) {
+  hideRobotPose = false, pickupPositions, onPickupSelect }) {
   const manualEnabled = useNavigationManualState();
   const goal = useNavigationWorkflowStore(state => state.routeDraft.poses[0] || null);
   const snapshot = useRobotStore(state => state.snapshot);
@@ -25,7 +25,8 @@ export default function RosNavigationWorkspace({ model, selectionMode, initialPo
   }[reason];
 
   return <Stack spacing={1}>
-    <Map2D model={model} pose={pose} poseQuality={poseQuality} initialPose={initialPosition} goal={goal}
+    <Map2D model={model} pose={pose} poseQuality={poseQuality} initialPose={initialPosition} goal={pickupPositions ? null : goal}
+      pickupPositions={pickupPositions} onPickupSelect={selectionMode ? undefined : onPickupSelect}
       tool={!manualEnabled && ['initial', 'goal'].includes(selectionMode) ? selectionMode : 'pan'}
       onInitialPoseSelect={onInitialPoseSelect} onGoalChange={onGoalSelected} />
     {message && <Alert severity="info" sx={{ py: 0 }}>{message}</Alert>}

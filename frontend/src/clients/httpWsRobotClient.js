@@ -65,6 +65,8 @@ import {
 import {
     OriginalPositionResponseSchema, OriginalPositionSchema, SetOriginalPositionRequestSchema,
     SetTargetRequestSchema, TargetResponseSchema,
+    PickupScopeSchema, PickupListSchema, CreatePickupSchema, PickupPositionSchema,
+    PickupReferenceSchema, DeletedPickupSchema,
 } from '@robot-hmi/contracts/cmdIn';
 import { createRemoteTransport } from './remoteTransport.js';
 import { createVelocitySender } from './remoteVelocitySender.js';
@@ -118,6 +120,7 @@ const RobotMapSelectionSchema = z.object({
     status: z.enum(['sent', 'observed', 'interrupted', 'superseded']),
     mapObserved: z.boolean().optional(),
     mapMatched: z.boolean().optional(),
+    revision: z.string().regex(/^[a-f0-9]{32}$/).optional(),
     odomObserved: z.boolean().optional(),
     odomSequence: z.number().int().nonnegative().optional(),
 }).strict();
@@ -505,10 +508,33 @@ export function createHttpWsRobotClient(options = {}) {
             return OriginalPositionResponseSchema.parse(res);
         },
 
-        async setOriginalPosition(args) {
+        async listPickupPositions(scope) {
+            requireAuthenticated();
+            const query = new URLSearchParams(PickupScopeSchema.parse(scope));
+            return PickupListSchema.parse(await transport.request('/api/navigation/pickups?' + query));
+        },
+
+        async createPickupPosition(args) {
+            requireAuthenticated();
+            return PickupPositionSchema.parse(await transport.request('/api/navigation/pickups', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(CreatePickupSchema.parse(args)),
+            }));
+        },
+
+        async deletePickupPosition(args) {
+            requireAuthenticated();
+            return DeletedPickupSchema.parse(await transport.request('/api/navigation/pickups', {
+                method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(PickupReferenceSchema.parse(args)),
+            }));
+        },
+
+        async setOriginalPosition(args, pickupScope) {
             requireAuthenticated();
             const original_poss = OriginalPositionSchema.parse(args);
-            const request = SetOriginalPositionRequestSchema.parse({ original_poss });
+            const request = SetOriginalPositionRequestSchema.parse(
+                pickupScope ? { original_poss, pickupScope } : { original_poss });
             const res = await transport.request('/api/navigation/original-position', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },

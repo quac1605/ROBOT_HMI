@@ -23,6 +23,7 @@ import { createRosMapService } from './ros/rosMapService.js';
 import { createFilesystemMapCatalog } from './services/filesystemMapCatalog.js';
 import { createSelectedMapService } from './services/selectedMapService.js';
 import { createLiftService } from './services/liftService.js';
+import { createPickupService } from './services/pickupService.js';
 
 function createInitialRobotState() {
     return {
@@ -158,8 +159,13 @@ export function createRobotRuntime({
             connectionEpoch: gateway.getConnectionEpoch(),
             mapSequence: rosMapService.getObservationSequence(),
             mapContentHash: rosMapService.getContentHash(),
+            revision: rosMapService.getMetadata().revision,
             odomSequence: rosStatusService?.getPoseObservationSequence() ?? 0,
         }),
+    });
+
+    const pickupService = createPickupService({
+        pool, selectedMapService, rosMapService, rosStatusService, sharedRobotState, cmdInService, motionGate,
     });
 
     const jobService = createJobService({
@@ -215,6 +221,7 @@ export function createRobotRuntime({
         mapGridService,
         rosMapService,
         selectedMapService,
+        pickupService,
         jobService,
         mappingService,
         mapActivationService: mapActivationServiceInstance,

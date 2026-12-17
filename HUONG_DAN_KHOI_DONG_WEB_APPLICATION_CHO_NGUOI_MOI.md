@@ -1,6 +1,6 @@
 # Khởi động ROBOT_HMI, xem camera, `/gesture`, bản đồ `/map` và vị trí `/odom` trong LAN
 
-> Hướng dẫn cập nhật 11/12/2026: thêm nâng hạ `/lift` (mục 7.3), chỉ dùng dữ liệu ROS 2 thật. Camera nguồn 15 FPS,
+> Cập nhật 17/12/2026 với trang Lấy hàng tự động (mục 7.4) và migration 004. Chỉ dùng dữ liệu ROS 2 thật. Camera nguồn 15 FPS,
 > gateway mã hóa H.264 bằng GPU Intel (phương án C + D). Xem
 > [cấu hình camera](tools/ros-camera/README.md) và [kết quả kiểm chứng](tools/ros-camera/VALIDATION.md).
 
@@ -320,6 +320,7 @@ mkdir -p /home/vistar/.local/share/robot-hmi/dev
 Chạy migration khi tạo database dev mới **hoặc sau khi cập nhật code có file
 migration mới**. Bản cập nhật nút Dừng cần migration
 `003_mapping_stop.sql`; nếu bỏ qua, database sẽ từ chối trạng thái `stopped`.
+Trang Lấy hàng tự động cần `004_pickup_positions.sql` để tạo bảng vị trí và chỉ mục.
 Trước khi chạy, xác nhận `DATABASE_URL` trỏ đúng database dev;
 chạy từ cwd `backend`:
 
@@ -1052,6 +1053,41 @@ thấy yêu cầu bật manual hoặc API đòi leaseId/token, khởi động l�
 nạp lại frontend mới. Nếu topic không tồn tại, kiểm backend đang chạy source
 mới và kết nối rosbridge. Backend không tạo subscriber hay bộ điều khiển cơ
 cấu trên robot.
+
+### 7.4. Lấy hàng tự động
+
+Sau khi chạy migration theo mục 3.3, dùng quy trình mục 5 để chạy backend
+và frontend mới. Mở `/package` trên cùng địa chỉ HTTPS của HMI, đăng nhập,
+chọn và xác nhận bản đồ. Chờ ảnh ROS khớp rồi nhập X, Y theo mét và góc theo
+độ. **Lưu vị trí** thêm một mã P mới. Có thể lưu nhiều vị trí trùng tâm.
+Nút **Tải lại** đọc danh sách mới nhất, kể cả thay đổi từ tab khác.
+
+Để đi tới một điểm, dùng **Chọn điểm hiện tại** rồi đặt pose và hướng như
+trang Điều hướng. Chạm vào khung màu cam, chọn mã nếu có nhiều khung trùng,
+đối chiếu tên bản đồ, X, Y và góc rồi bấm **Đồng ý**. Chọn bản đồ và chuẩn bị
+pose vẫn có thể phát STOP hoặc AUTO với đích trống theo luồng điều hướng.
+Không có lệnh nâng hạ tự động. Nếu mất kết nối khi gửi, kiểm tra robot trước
+khi quyết định có gửi một lệnh mới. Sau khi kết nối lại, chọn lại đúng bản đồ.
+
+**Checklist nghiệm thu trên robot khi được phép vận hành**
+
+- [ ] Đăng nhập từ `/package`, tải lại trang, kiểm tra tab và camera. Thử cả
+  Điều hướng và Tạo bản đồ, kiểm tra joystick, hiển thị robot và pose ban đầu.
+- [ ] Kiểm tra ô trống, số sai, tâm ngoài bản đồ, tọa độ âm, 0 và thập phân.
+  Kiểm tra 0°, 90°, 180°, −90° theo +X, +Y, −X, −Y. Với 90° kiểm theta = π/2.
+  Kéo, zoom hai ngón, đổi kích thước rồi kiểm tâm và tỷ lệ khung 0,92 × 0,64 m.
+- [ ] Xác nhận việc chọn mã khi chồng khung, **Hủy** nhận focus, Escape và chạm
+  ra ngoài đóng hộp thoại. Đặt pose, kéo và pinch không chọn nhầm điểm.
+- [ ] Đổi A → B → A, mở lại trình duyệt và sau lần khởi động lại hệ thống tiếp
+  theo chọn lại bản đồ. Kiểm mã còn nguyên. Xóa có xác nhận chỉ gỡ đúng một
+  mã, lỗi xóa giữ nguyên điểm. Bản đồ cùng tên khác nội dung không dùng điểm cũ.
+- [ ] Theo dõi `ros2 topic echo /cmd_in robot_hmi_msgs/msg/CmdIn` theo mục 7.1.
+  Không có đích khi nhập/lưu/xóa, hủy, tải lại hoặc reconnect. Kiểm tra tab
+  khác đổi bản đồ hoặc xóa điểm trong lúc xác nhận. Thử khi đang manual, SLAM,
+  nhiệm vụ khác, thiếu pose, thiếu TF cần thiết hoặc mất ROS. Đều phải chặn gửi.
+- [ ] Bấm Đồng ý liên tiếp chỉ có một PUT và một gói AUTO mang một đích đúng
+  mã, quaternion và hệ map. HMI chỉ xác nhận đã gửi, không tự chuyển điểm
+  tiếp theo hoặc phát `/lift`.
 
 ## 8. Khi có lỗi, xem theo thứ tự
 

@@ -18,6 +18,7 @@ import { useRobotFreshness } from '../../hooks/useRobotFreshness.js';
 const navItems = [
   ['/navigation', 'Đi đến đích & trạng thái'],
   ['/mapping', 'Tạo bản đồ'],
+  ['/package', 'Lấy hàng tự động'],
 ];
 
 export default function AppShell() {

@@ -4,6 +4,20 @@ import { isInsideMap, svgToWorld, worldToSvg, worldYawToSvgDegrees } from '../..
 import { mapContextKey, geometryKey } from '../../utils/mapRenderModel.js';
 
 const PADDING = 8;
+const PICKUP_LENGTH_M = 0.92;
+const PICKUP_WIDTH_M = 0.64;
+
+// Test in each footprint's own coordinates. SVG event.target alone would
+// only identify the topmost rectangle, or the robot on top of it.
+function pickupHits(point, frames, resolution) {
+  return frames.filter(({ center, rotation }) => {
+    const a = rotation * Math.PI / 180;
+    const dx = (point.x - center.x) * resolution;
+    const dy = (point.y - center.y) * resolution;
+    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) <= PICKUP_LENGTH_M / 2 &&
+      Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) <= PICKUP_WIDTH_M / 2;
+  }).map(frame => frame.position);
+}
 const POSE_PRESENTATION = Object.freeze({
   reliable: { body: '#4caf50', stroke: '#1b5e20', opacity: 1, label: null },
   odom: { body: '#00acc1', stroke: '#006064', opacity: 1, label: 'Vị trí từ /odom' },
@@ -63,6 +77,8 @@ export default function Map2D({
   onGoalChange,
   onWaypointAdd,
   onInitialPoseSelect,
+  pickupPositions,
+  onPickupSelect,
 }) {
   const svgRef = useRef(null);
   const drag = useRef(null);
@@ -76,9 +92,9 @@ export default function Map2D({
   const [view, setView] = useState(() => getInitialView(geometry));
   const [dragPreview, setDragPreview] = useState(null);
 
-  // viewportKey chỉ bao gồm context và geometry, KHÔNG chứa gridRevision hay objectUrl
+  // Riêng trang lấy hàng hủy cử chỉ khi ảnh của phiên chọn đã đổi.
   const viewportKey = model
-    ? [mapContextKey(model.context), geometryKey(geometry)].join('|')
+    ? [mapContextKey(model.context), geometryKey(geometry), pickupPositions ? model.gridRevision : ''].join('|')
     : '';
 
   useLayoutEffect(() => {
@@ -175,6 +191,7 @@ export default function Map2D({
     }
 
     drag.current = {
+      pickupPositions,
       pointerId: event.pointerId,
       point,
       tool,
@@ -207,6 +224,10 @@ export default function Map2D({
     }
 
     if (start.tool === 'pan') {
+      if (start.pickupPositions) {
+        if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= 5) start.moved = true;
+        if (!start.moved) return;
+      }
       const matrix = svgRef.current?.getScreenCTM();
       if (!matrix) return;
       const inverse = matrix.inverse();
@@ -249,6 +270,14 @@ export default function Map2D({
     setDragPreview(null);
 
     releaseCapture(event.currentTarget, event.pointerId);
+
+    if (start.tool === 'pan' && onPickupSelect && !start.moved &&
+        start.pickupPositions === pickupPositions &&
+        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 5) {
+      const hits = pickupHits(start.point, pickupFrames, geometry.resolution);
+      if (hits.length) onPickupSelect(hits);
+      return;
+    }
 
     // A. Nếu là chế độ Waypoint: Click chọn thêm 1 điểm vào tuyến
     if (start.tool === 'waypoint') {
@@ -318,6 +347,11 @@ export default function Map2D({
 
   // Tỉ lệ chuyển đổi từ mét sang số ô SVG: 1m = (1 / resolution) cells
   const metersToCells = 1 / geometry.resolution;
+  const pickupFrames = (pickupPositions ?? []).filter(position => isInsideMap(position, geometry))
+    .map(position => ({
+      position, center: worldToSvg(position, geometry),
+      rotation: worldYawToSvgDegrees(position.theta, geometry.origin.yaw),
+    }));
   const robotRotation = pose
     ? worldYawToSvgDegrees(pose.yaw, geometry.origin?.yaw ?? 0)
     : 0;
@@ -471,6 +505,24 @@ export default function Map2D({
               })}
             </g>
           )}
+          {pickupFrames.map(({ position, center, rotation }) => (
+            <g key={position.id} transform={`translate(${center.x} ${center.y})`}
+              data-testid={`pickup-${position.id}`} aria-label={`Vị trí P${position.id}`}>
+              <g transform={`rotate(${rotation}) scale(${metersToCells})`}
+                style={{ cursor: tool === 'pan' && onPickupSelect ? 'pointer' : undefined }}>
+                <rect x={-PICKUP_LENGTH_M / 2} y={-PICKUP_WIDTH_M / 2}
+                  width={PICKUP_LENGTH_M} height={PICKUP_WIDTH_M}
+                  fill="#ef6c00" fillOpacity={0.24} stroke="#a33700"
+                  strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                <path d="M -0.26 0 H 0.32 M 0.16 -0.14 L 0.32 0 L 0.16 0.14"
+                  stroke="#852600" fill="none" strokeWidth={0.065} strokeLinecap="round" />
+              </g>
+              <text y={-Math.hypot(PICKUP_LENGTH_M, PICKUP_WIDTH_M) * metersToCells / 2}
+                textAnchor="middle" fill="#852600" stroke="#fff" paintOrder="stroke"
+                strokeWidth={view.w * 0.003} fontSize={view.w * 0.017} fontWeight={700}
+                pointerEvents="none">P{position.id}</text>
+            </g>
+          ))}
           {/* 3. LỚP VẼ ROBOT VÀ GOAL (NẰM TRÊN CÙNG) */}
           {/* Vị trí Robot Footprint VISTAR 1 (809mm x 500mm theo mét) */}
           {showRobot && robotPoint && (

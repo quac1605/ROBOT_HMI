@@ -239,6 +239,7 @@ export function createApp({
                 mappingService: robotRuntime.mappingService,
                 cmdInService: robotRuntime.cmdInService,
                 selectedMapService: robotRuntime.selectedMapService,
+                pickupService: robotRuntime.pickupService,
             });
             app.use('/api', navigationRouter);
         }
@@ -291,6 +292,7 @@ export function createApp({
             'MAPPING_CONTEXT_MISMATCH', 'MAPPING_PHASE_BLOCKED', 'MAPPING_STOP_UNAVAILABLE',
             'MAP_CONTEXT_MISMATCH', 'MAP_TOO_LARGE', 'INVALID_MAP_DATA',
             'POSE_OUTSIDE_MAP',
+            'PICKUP_NOT_FOUND', 'PICKUP_CHANGED', 'PICKUP_ALREADY_SENT', 'LOCALIZATION_UNAVAILABLE',
             'ACTIVATION_CONTEXT_MISMATCH', 'ACTIVATION_UNCERTAIN',
             'PATH_TOO_LARGE', 'MAP_ASSET_UNAVAILABLE', 'MAP_ASSETS_INCOMPLETE',
             'MAPPING_GRID_UNAVAILABLE',

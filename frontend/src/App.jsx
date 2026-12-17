@@ -6,6 +6,7 @@ import MappingPage from './pages/MappingPage.jsx';
 
 const ProtectedShell = lazy(() => import('./components/layout/ProtectedShell.jsx'));
 const NavigationPage = lazy(() => import('./pages/NavigationPage.jsx'));
+const PackingPage = lazy(() => import('./pages/PackingPage.jsx'));
 
 function LoadingRoute() {
   return <p role="status">Đang tải giao diện…</p>;
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="/status" element={<Navigate to="/navigation" replace />} />
           <Route path="/mapping" element={<MappingPage />} />
           <Route path="/navigation" element={<DeferredRoute><NavigationPage /></DeferredRoute>} />
+          <Route path="/package" element={<DeferredRoute><PackingPage /></DeferredRoute>} />
           <Route path="/gesture" element={<Navigate to="/navigation" replace />} />
           <Route path="/teleop" element={<Navigate to="/navigation" replace />} />
         </Route>

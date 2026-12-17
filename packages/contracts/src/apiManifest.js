@@ -235,6 +235,18 @@ export const API_MANIFEST = Object.freeze({
     successStatus: 200,
     description: 'Đặt hoặc cập nhật ước lượng vị trí robot trước nhiệm vụ AUTO; trả 409 ORIGINAL_POSITION_DURING_MISSION khi đang chạy nhiệm vụ.',
   }),
+  listPickupPositions: Object.freeze({
+    type: 'http', method: 'GET', path: '/api/navigation/pickups', successStatus: 200,
+    description: 'Danh sách vị trí theo ID và nội dung bản đồ đã xác nhận.',
+  }),
+  createPickupPosition: Object.freeze({
+    type: 'http', method: 'POST', path: '/api/navigation/pickups', successStatus: 201,
+    description: 'Lưu tâm và hướng trong hệ map, không phát lệnh ROS.',
+  }),
+  deletePickupPosition: Object.freeze({
+    type: 'http', method: 'DELETE', path: '/api/navigation/pickups', successStatus: 200,
+    description: 'Xóa đúng một vị trí trên phiên bản bản đồ đang chọn.',
+  }),
   setTarget: Object.freeze({
     type: 'http', method: 'PUT', path: '/api/navigation/target', successStatus: 200,
     description: 'Cập nhật ngay danh sách đích PoseStamped của /cmd_in trong mode AUTO.',

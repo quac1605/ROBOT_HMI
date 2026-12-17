@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import PickupPanel from '../components/navigation/PickupPanel.jsx';
+import { usePickupPositions } from '../hooks/usePickupPositions.js';
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, Grid, IconButton, MenuItem, Select, Stack, Typography } from '@mui/material';
 import PageFrame from '../components/layout/PageFrame.jsx';
@@ -17,7 +19,7 @@ import { useMissionStore } from '../state/missionStore.js';
 import { useRobotStore } from '../stores/robotStore.js';
 
 const MAPPING_BLOCK_REASON = 'Đang có phiên SLAM. Hãy Dừng phiên mapping trước khi chuyển sang AUTO.';
-export default function NavigationPage() {
+export default function NavigationPage({ packing = false }) {
   const client = useRobotClient();
   const [maps, setMaps] = useState([]);
   const [invalidMapCount, setInvalidMapCount] = useState(0);
@@ -62,9 +64,21 @@ export default function NavigationPage() {
   const robotMapObserved = robotMapVisible && robotMapSelection?.status === 'observed';
   const { model: rosMapModel, metadata: rosMapMetadata, error: rosMapError } = useRosMap(
     robotMapVisible, robotMapSelection?.selectionId || 'unselected');
-  const activeRosMapModel = !robotMapVisible ? null : rosMapModel;
+  // The image and selection are polled separately. Never overlay a new
+  // raster with positions obtained for a previous view.
+  const activeRosMapModel = robotMapVisible &&
+    (!packing || robotMapSelection.revision === rosMapModel?.gridRevision) ? rosMapModel : null;
+  const selectionId = robotMapSelection?.selectionId;
+  const revision = activeRosMapModel?.gridRevision;
+  const scope = useMemo(() => packing && selectionId && revision && !robotMapSelectionError && !rosMapError
+    ? { mapId: candidateMapId, selectionId, revision } : null,
+  [packing, selectionId, revision, candidateMapId, robotMapSelectionError, rosMapError]);
   const robotPoseFreshForSelection = Boolean(robotMapObserved && poseObservedAfterSelection);
   const mappingActive = Boolean(mappingSession || robotMappingActive);
+  const pickups = usePickupPositions({
+    client, scope, geometry: activeRosMapModel?.geometry, originalPosition,
+    poseReady: robotPoseFreshForSelection, poseBusy, selectionMode,
+  });
   const initialPoseBlockReason = mappingActive ? MAPPING_BLOCK_REASON : '';
   const robotMapTimedOut = robotMapSelection?.status === 'sent' &&
     selectionClock - robotMapSelection.sentAt >= 30000;
@@ -100,6 +114,7 @@ export default function NavigationPage() {
 
   async function selectPoseMode(mode) {
     if (mode !== 'initial') {
+      if (packing && mode === 'goal') return;
       selectionIntent.current += 1;
       if (mode === 'goal' && mappingActiveNow()) {
         setSelectionMode(null);
@@ -155,7 +170,7 @@ export default function NavigationPage() {
   }
 
   async function selectInitialPose(pose) {
-    if (!robotMapObserved) return;
+    if (!robotMapObserved || (packing && !scope)) return;
     if (mappingActiveNow()) {
       setSelectionMode(null);
       setSelectionStatus(MAPPING_BLOCK_REASON);
@@ -167,7 +182,7 @@ export default function NavigationPage() {
     setPoseBusy(true);
     const mapIntent = mapSelectionIntent.current;
     try {
-      const result = await client.setOriginalPosition({ x: pose.x, y: pose.y, theta: pose.yaw });
+      const result = await client.setOriginalPosition({ x: pose.x, y: pose.y, theta: pose.yaw }, scope ?? undefined);
       if (mapIntent !== mapSelectionIntent.current) return;
       setOriginalPosition(result.originalPosition);
       setSelectionStatus('Đã lưu vị trí và hướng ban đầu của robot.');
@@ -182,6 +197,7 @@ export default function NavigationPage() {
   }
 
   async function selectGoalPose(goal) {
+    if (packing) return;
     if (mappingActiveNow()) {
       setSelectionMode(null);
       setSelectionStatus(MAPPING_BLOCK_REASON);
@@ -376,7 +392,7 @@ export default function NavigationPage() {
     <PageFrame>
       <Stack spacing={2}>
         <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          <Typography variant="h6">Điều hướng</Typography>
+          <Typography variant="h6">{packing ? 'Lấy hàng tự động' : 'Điều hướng'}</Typography>
           <>
             <Select id="map-selector-select" size="small" displayEmpty
               open={mapMenuOpen} onOpen={() => setMapMenuOpen(true)} onClose={() => setMapMenuOpen(false)}
@@ -384,6 +400,13 @@ export default function NavigationPage() {
               value={candidateMapId}
               renderValue={id => maps.find(map => map.id === id)?.name || 'Chọn bản đồ từ thư mục robot'}
               onChange={event => {
+                if (packing && event.target.value !== candidateMapId) {
+                  mapSelectionIntent.current += 1;
+                  setRobotMapSelection(null);
+                  setRobotMapSelectionError('');
+                  setOriginalPosition(null);
+                  setSelectionStatus('');
+                }
                 setCandidateMapId(event.target.value);
                 selectionIntent.current += 1;
                 setSelectionMode(null);
@@ -461,13 +484,16 @@ export default function NavigationPage() {
             <Grid size={{ xs: 12, md: 8 }}>
               <Stack spacing={1.5}>
                 <NavigationControlToolbar selectionMode={selectionMode}
+                  hideFreeGoal={packing}
                   onSelectMode={selectPoseMode}
                   canSelectInitial={!poseBusy && originalPosition !== undefined && !activeMissionId &&
                     !mappingActive && robotMapCommandReady}
-                  canSelectGoal={!poseBusy && !activeMissionId && !mappingActive &&
+                  canSelectGoal={!packing && !poseBusy && !activeMissionId && !mappingActive &&
                     robotMapObserved && Boolean(activeRosMapModel) && Boolean(originalPosition)}
                   initialPoseBlockReason={initialPoseBlockReason}
                   selectionStatus={selectionStatus} />
+                {packing && pickups.feedback?.dispatch &&
+                  <Alert severity={pickups.feedback.severity}>{pickups.feedback.message}</Alert>}
                 {!robotMapVisible
                     ? <Typography>{robotMapSelection?.status === 'sent'
                       ? 'Đang chờ /map khớp bản đồ vừa chọn…'
@@ -476,7 +502,9 @@ export default function NavigationPage() {
                     ? <RosNavigationWorkspace model={activeRosMapModel} selectionMode={selectionMode}
                       hideRobotPose={!robotPoseFreshForSelection}
                       initialPosition={originalPosition}
-                      onInitialPoseSelect={selectInitialPose} onGoalSelected={selectGoalPose} />
+                      pickupPositions={packing ? pickups.positions : undefined}
+                      onPickupSelect={packing ? pickups.select : undefined}
+                      onInitialPoseSelect={selectInitialPose} onGoalSelected={packing ? undefined : selectGoalPose} />
                     : <Typography>{rosMapMetadata?.status === 'waiting'
                       ? 'Đang chờ dữ liệu ROS /map…'
                       : 'Nguồn ROS /map chưa sẵn sàng. Kiểm tra node map và backend.'}</Typography>}
@@ -486,7 +514,10 @@ export default function NavigationPage() {
               <Stack spacing={2}>
                 <NavigationDriveCamera />
                 <NavigationControlPanel />
-                <RobotStatusCard hidePose={!robotPoseFreshForSelection} />
+                {packing
+                  ? <PickupPanel key={scope?.selectionId ?? 'none'} pickups={pickups}
+                    mapName={maps.find(map => map.id === candidateMapId)?.name} />
+                  : <RobotStatusCard hidePose={!robotPoseFreshForSelection} />}
               </Stack>
             </Grid>
           </Grid>

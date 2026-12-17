@@ -1,4 +1,7 @@
-# Chạy và kiểm tra ROBOT_HMI — cập nhật 11/12/2026
+# Chạy và kiểm tra ROBOT_HMI — cập nhật 17/12/2026
+
+Trang **Lấy hàng tự động** ở `/package` cần migration 004. Xem
+[thao tác và checklist nghiệm thu](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#74-lấy-hàng-tự-động).
 
 Nâng hạ: backend advertise `/lift` kiểu `std_msgs/msg/String` trên rosbridge
 hiện có. Đăng nhập rồi bấm Lên/Xuống gửi `data: UP`/`data: DOWN` một lần.
@@ -47,7 +50,7 @@ cho control cần mẫu nhận dưới 200 ms và header stamp ROS dương/tăng
 
 ## 3. Remote: backend, ROS và frontend
 
-Tạo `backend/.env` từ `.env.example` nếu chưa có; không chép đè file đang dùng. Điền `DATABASE_URL`, `SESSION_SECRET`, `DATA_DIR` của môi trường bằng editor. Provision PostgreSQL, chạy migration hiện có `001`–`003` và tạo admin theo mục 3.3 của hướng dẫn khởi động. Tài khoản remote nằm trong bảng `users`, không có mật khẩu mặc định.
+Tạo `backend/.env` từ `.env.example` nếu chưa có. Giữ cấu hình riêng của máy cho `DATABASE_URL`, `SESSION_SECRET`, `DATA_DIR`. Chuẩn bị PostgreSQL, chạy migration `001`–`004` và tạo admin nếu chưa có theo mục 3.3 của hướng dẫn khởi động. Tài khoản remote nằm trong bảng `users`, không có mật khẩu mặc định.
 
 Các biến không bí mật cần đối chiếu:
 

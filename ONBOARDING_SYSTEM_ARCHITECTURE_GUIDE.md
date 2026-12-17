@@ -1,6 +1,6 @@
 # ROBOT_HMI — Hướng dẫn kiến trúc, luồng ROS 2 và đọc hiểu source
 
-## Hướng dẫn source hiện hành — 11/12/2026
+## Hướng dẫn source hiện hành — 17/12/2026
 
 Đọc phần này trước; báo cáo tháng 10 được giữ bên dưới để tra cứu lịch sử.
 Ứng dụng hiện chỉ dùng ROS thật, không có mock/fallback. Các thành phần chính:
@@ -20,6 +20,50 @@ Browser không nối trực tiếp cổng rosbridge. Lệnh di chuyển vẫn đ
 `/cmd_in`; trạng thái/vận tốc đo đến từ `/odom`, không suy ra từ lệnh.
 `/map` đi qua worker rclpy; video đi qua gateway H.264/MediaMTX/WHEP.
 Xem [hợp đồng ROS](readme_ros.md) và [khởi động](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md).
+
+### Lấy hàng tự động tại `/package`
+
+`PackingPage.jsx` dùng lại `NavigationPage` với prop `packing`. Hai trang dùng chung
+luồng chọn bản đồ, đặt vị trí ban đầu, `NavigationControlProvider`, camera và
+`RosNavigationWorkspace`. Trang lấy hàng ẩn chọn đích tự do và thay thẻ trạng thái
+bằng `PickupPanel`. Hook `usePickupPositions` quản lý tải/lưu/xóa và hộp thoại.
+Khi phiên chọn hoặc ảnh thay đổi, hook bỏ kết quả cũ và đóng hộp thoại.
+Chỉ lần bấm **Đồng ý** trong hộp thoại đi đến điểm mới gọi `client.setTarget`.
+
+Migration `004_pickup_positions.sql` tạo bảng `pickup_positions`. Mỗi dòng có
+`id` bigint identity (API dùng chuỗi, UI hiển thị P kèm ID), `map_id` là đường
+dẫn YAML tương đối trong catalog, `content_hash` là SHA-256 nội dung lưới và
+hình học, `x`, `y` theo mét và `theta` theo radian (double precision), cùng
+`created_at` timestamptz. Chỉ mục gồm `map_id, content_hash, id`. Bản đồ cùng
+tên nhưng khác nội dung có danh sách riêng. Xóa tệp bản đồ không xóa dữ liệu
+vị trí. Khôi phục đúng đường dẫn và nội dung sẽ đọc lại danh sách.
+
+| HTTP trong `/api/navigation` | Dữ liệu và quy tắc |
+| --- | --- |
+| GET `/pickups` | Query `mapId, selectionId, revision` của ảnh ROS khớp lựa chọn mới nhất |
+| POST `/pickups` | Cùng ba trường và `pose: {x, y, theta}`. Server kiểm tâm trong lưới rồi thêm dòng |
+| DELETE `/pickups` | Cùng ba trường và `id`. Xóa theo cả ID, bản đồ và hash |
+| PUT `/original-position` | Trang mới gửi thêm `pickupScope` để gắn pose đầu với phiên chọn |
+| PUT `/target` | Một phần tử `target` và `pickup` gồm ba trường trên, `id`, `confirmationId` |
+
+Tất cả API yêu cầu đăng nhập, thao tác ghi dùng CSRF. `selectionId` và
+`revision` chỉ đối chiếu phiên và ảnh hiện hành. Server tự lấy hash bền vững
+từ `selectedMapService`. Hình học trong `packages/contracts/src/mapCoordinates.js`
+dùng chung cho kiểm biên và vẽ. UI đổi độ sang radian một lần. Tọa độ lưới
+bằng phép quay ngược góc gốc bản đồ trên vector từ gốc đến tâm, chia cho
+resolution. SVG dùng `(u, height - v)` và góc `-(theta - origin.yaw) × 180/π`.
+Khung 0,92 × 0,64 m nằm dưới robot. Kiểm chạm theo hệ trục riêng của từng
+khung để cho chọn cả các mã chồng nhau.
+
+`navigationRouter` gọi `pickupService` kiểm catalog, phiên ROS, pose đầu, trạng
+thái điều khiển và nhiệm vụ. Khi xác nhận, PostgreSQL khóa đọc dòng bằng
+`FOR SHARE` tới khi gửi xong. Service so khớp cả ba giá trị với dữ liệu đã lưu,
+kiểm tra lại phiên, trạng thái và quyền ngay trước `cmdInService.setTarget`.
+Khi chưa có ACK định vị riêng, HMI yêu cầu pose mới trong hệ map từ /odom
+hoặc qua TF, còn trong biên và không có báo mất định vị. Không suy ra robot
+đã tới đích. Chặn yêu cầu đồng thời và lặp ID xác nhận trong phiên. Đích lấy
+hàng chỉ đi trong gói AUTO đó. Không có hàng đợi hoặc tự kích hoạt nâng hạ.
+Xem [hướng dẫn nghiệm thu mục 7.4](HUONG_DAN_KHOI_DONG_WEB_APPLICATION_CHO_NGUOI_MOI.md#74-lấy-hàng-tự-động).
 
 ### Luồng nâng hạ `/lift`
 

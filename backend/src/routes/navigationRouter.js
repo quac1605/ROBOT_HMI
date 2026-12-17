@@ -17,6 +17,8 @@ import {
 import {
     OriginalPositionResponseSchema, SetOriginalPositionRequestSchema,
     SetTargetRequestSchema, TargetResponseSchema,
+    PickupScopeSchema, PickupListSchema, CreatePickupSchema, PickupPositionSchema,
+    PickupReferenceSchema, DeletedPickupSchema,
 } from '@robot-hmi/contracts/cmdIn';
 
 export function createNavigationRouter({
@@ -26,6 +28,7 @@ export function createNavigationRouter({
     mappingService = null,
     cmdInService = null,
     selectedMapService = null,
+    pickupService = null,
 }) {
     const router = express.Router();
 
@@ -90,6 +93,31 @@ export function createNavigationRouter({
                 res.status(200).json(selectedMapService.getSelection(req.params.selectionId));
             } catch (err) { next(err); }
         });
+    }
+
+    if (pickupService) {
+        function pickupHandler(operation, input, output, status = 200) {
+            return async (req, res, next) => {
+                try {
+                    const assertCurrent = () => lifecycle.assertRequestSessionCurrent(req);
+                    assertCurrent();
+                    const dto = input.parse(req.method === 'GET' ? req.query : req.body);
+                    const result = await operation(dto, assertCurrent);
+                    assertCurrent();
+                    res.setHeader('Cache-Control', 'no-store');
+                    res.status(status).json(output.parse(result));
+                } catch (err) {
+                    if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });
+                    next(err);
+                }
+            };
+        }
+        router.get('/navigation/pickups', lifecycle.requireAuth,
+            pickupHandler(pickupService.list, PickupScopeSchema, PickupListSchema));
+        router.post('/navigation/pickups', lifecycle.requireAuth, lifecycle.requireCsrf,
+            pickupHandler(pickupService.create, CreatePickupSchema, PickupPositionSchema, 201));
+        router.delete('/navigation/pickups', lifecycle.requireAuth, lifecycle.requireCsrf,
+            pickupHandler(pickupService.remove, PickupReferenceSchema, DeletedPickupSchema));
     }
 
     // 1. POST /api/routes/preview - Xem trước lộ trình
@@ -201,9 +229,10 @@ export function createNavigationRouter({
         router.put('/navigation/original-position', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
             try {
                 lifecycle.assertRequestSessionCurrent(req);
-                const { original_poss } = SetOriginalPositionRequestSchema.parse(req.body);
+                const { original_poss, pickupScope } = SetOriginalPositionRequestSchema.parse(req.body);
                 await assertNoActiveRobotJob(req);
-                const originalPosition = cmdInService.setOriginalPose(original_poss);
+                if (pickupScope) pickupService.checkInitialPose(pickupScope, original_poss);
+                const originalPosition = cmdInService.setOriginalPose(original_poss, pickupScope?.selectionId);
                 res.status(200).json(OriginalPositionResponseSchema.parse({ originalPosition }));
             } catch (err) {
                 if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });
@@ -214,9 +243,19 @@ export function createNavigationRouter({
         router.put('/navigation/target', lifecycle.requireAuth, lifecycle.requireCsrf, async (req, res, next) => {
             try {
                 lifecycle.assertRequestSessionCurrent(req);
-                const { target } = SetTargetRequestSchema.parse(req.body);
-                await assertNoActiveRobotJob(req);
-                res.status(200).json(TargetResponseSchema.parse({ target: cmdInService.setTarget(target) }));
+                const dto = SetTargetRequestSchema.parse(req.body);
+                let target;
+                if (dto.pickup) {
+                    target = await pickupService.send(dto, () => assertNoActiveRobotJob(req), () => {
+                        lifecycle.assertRequestSessionCurrent(req);
+                        if (req.aborted || res.destroyed) throw Object.assign(new Error('CONTROL_BUSY'),
+                            { code: 'CONTROL_BUSY', status: 409 });
+                    });
+                } else {
+                    await assertNoActiveRobotJob(req);
+                    target = cmdInService.setTarget(dto.target);
+                }
+                res.status(200).json(TargetResponseSchema.parse({ target }));
             } catch (err) {
                 if (err.name === 'ZodError') Object.assign(err, { status: 400, code: 'VALIDATION_ERROR' });
                 next(err);

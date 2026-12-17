@@ -12,7 +12,7 @@ import {
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext.js';
 
-const allowedDestinations = new Set(['/mapping', '/navigation', '/gesture']);
+const allowedDestinations = new Set(['/mapping', '/navigation', '/gesture', '/package']);
 
 export default function LoginPage() {
     const [username, setUsername] = useState('');

@@ -9,12 +9,18 @@ export function createSelectedMapService({ catalog, prepare = () => true,
     const selections = new Map();
     let latestId = null;
     let mutation = Promise.resolve();
+    let pendingMapChanges = 0;
 
     // Selection must not publish a file being removed by another browser.
     function serialize(work) {
         const result = mutation.then(work);
         mutation = result.catch(() => {});
         return result;
+    }
+
+    function changeMap(work) {
+        pendingMapChanges++;
+        return serialize(work).finally(() => { pendingMapChanges--; });
     }
 
     async function select(mapId, assertCurrent = () => {}) {
@@ -63,9 +69,29 @@ export function createSelectedMapService({ catalog, prepare = () => true,
                 mapMatched && odomObserved ? 'observed' : 'sent',
             mapObserved: Boolean(mapObserved),
             mapMatched: Boolean(mapMatched),
+            ...(mapMatched && { revision: observation.revision }),
             odomObserved: Boolean(odomObserved),
             odomSequence: odomObserved ? selection.odomSequence + 1 : 0,
         };
+    }
+
+    // Only a live selection can resolve a client view to a durable catalog hash.
+    function currentMap({ mapId, selectionId, revision }, requireOdom = false) {
+        if (pendingMapChanges) throw problem('MAP_CONTEXT_MISMATCH', 409);
+        const view = getSelection(selectionId);
+        if (view.status === 'interrupted') throw problem('ROS_UNAVAILABLE', 409);
+        if (view.mapId !== mapId || !view.mapMatched || view.revision !== revision) {
+            throw problem('MAP_CONTEXT_MISMATCH', 409);
+        }
+        if (requireOdom && !view.odomObserved) throw problem('ROS_UNAVAILABLE', 409);
+        return selections.get(selectionId).contentHash;
+    }
+
+    async function verifyCatalog(scope) {
+        const contentHash = currentMap(scope);
+        const file = await catalog.resolve(scope.mapId);
+        if (file.contentHash !== contentHash) throw problem('MAP_CONTEXT_MISMATCH', 409);
+        currentMap(scope);
     }
 
     async function deleteMap(mapId, assertCurrent) {
@@ -84,8 +110,9 @@ export function createSelectedMapService({ catalog, prepare = () => true,
     }
 
     return {
-        listMaps: () => catalog.listMaps(), getSelection,
-        select: (mapId, assertCurrent = () => {}) => serialize(() => select(mapId, assertCurrent)),
-        deleteMap: (mapId, assertCurrent = () => {}) => serialize(() => deleteMap(mapId, assertCurrent)),
+        listMaps: () => catalog.listMaps(), getSelection, currentMap, verifyCatalog,
+        withMapMutation: serialize,
+        select: (mapId, assertCurrent = () => {}) => changeMap(() => select(mapId, assertCurrent)),
+        deleteMap: (mapId, assertCurrent = () => {}) => changeMap(() => deleteMap(mapId, assertCurrent)),
     };
 }

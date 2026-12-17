@@ -11,7 +11,28 @@ const finite = z.number().finite();
 export const PlanarPoseSchema = z.object({ x: finite, y: finite, theta: finite }).strict();
 export const OriginalPositionSchema = PlanarPoseSchema;
 export const OriginalPositionResponseSchema = z.object({ originalPosition: PlanarPoseSchema.nullable() }).strict();
-export const SetTargetRequestSchema = z.object({ target: z.array(PlanarPoseSchema).max(100) }).strict();
+// selectionId and revision identify a live view, never a persistent DB key.
+export const PickupScopeSchema = z.object({
+    mapId: z.string().min(1).max(1024),
+    selectionId: z.uuid(),
+    revision: z.string().regex(/^[a-f0-9]{32}$/),
+}).strict();
+const pointId = z.string().regex(/^[1-9][0-9]{0,18}$/)
+    .refine(id => id.length < 19 || id <= '9223372036854775807');
+export const PickupPositionSchema = PlanarPoseSchema.extend({
+    id: pointId, createdAt: z.iso.datetime(),
+});
+export const PickupListSchema = z.object({ positions: z.array(PickupPositionSchema) }).strict();
+export const CreatePickupSchema = PickupScopeSchema.extend({ pose: PlanarPoseSchema });
+export const PickupReferenceSchema = PickupScopeSchema.extend({ id: pointId });
+export const DeletedPickupSchema = z.object({ id: pointId, deleted: z.literal(true) }).strict();
+export const SetTargetRequestSchema = z.union([
+    z.object({ target: z.array(PlanarPoseSchema).max(100) }).strict(),
+    z.object({
+        target: z.tuple([PlanarPoseSchema]),
+        pickup: PickupReferenceSchema.extend({ confirmationId: z.uuid() }),
+    }).strict(),
+]);
 
 export const PoseStampedSchema = z.object({
     header: z.object({
@@ -23,9 +44,10 @@ export const PoseStampedSchema = z.object({
         orientation: z.object({ x: finite, y: finite, z: finite, w: finite }).strict(),
     }).strict(),
 }).strict();
-export const SetOriginalPositionRequestSchema = z.object({
-    original_poss: z.union([PlanarPoseSchema, PoseStampedSchema]),
-}).strict();
+export const SetOriginalPositionRequestSchema = z.union([
+    z.object({ original_poss: z.union([PlanarPoseSchema, PoseStampedSchema]) }).strict(),
+    z.object({ original_poss: PlanarPoseSchema, pickupScope: PickupScopeSchema }).strict(),
+]);
 export const TargetResponseSchema = z.object({ target: z.array(PoseStampedSchema).max(100) }).strict();
 
 export const CmdInMessageSchema = z.object({

@@ -14,6 +14,8 @@ export function createCmdInService({
     let target = [];
     let originalPlanar = null;
     let originalPosition = null;
+    let originalSelectionId = null;
+    let commandRevision = 0;
     let mappingActive = false;
     let navigationActive = false;
     // AUTO can start localization before /odom exists. Only a deliberate pose
@@ -23,6 +25,7 @@ export function createCmdInService({
 
     function publish(velocity = ZERO) {
         if (disposed) return false;
+        commandRevision++;
         const message = buildCmdInMessage({ mode, velocity, target, originalPosition });
         let delivered = false;
         for (const publisher of publishers) {
@@ -45,6 +48,7 @@ export function createCmdInService({
             target = previous.target;
             autoPoseSelectionPending = previous.autoPoseSelectionPending;
         }
+        if (delivered && nextMode === 'SLAM') originalSelectionId = null;
         return delivered;
     }
 
@@ -95,7 +99,7 @@ export function createCmdInService({
         return true;
     }
 
-    function setTarget(raw) {
+    function setTarget(raw, { oneShot = false } = {}) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('TARGET_DURING_MISSION');
         assertAutoReady();
@@ -112,10 +116,12 @@ export function createCmdInService({
             throw conflict('ROS_UNAVAILABLE');
         }
         autoPoseSelectionPending = false;
-        return structuredClone(target);
+        // A confirmed pickup must never ride along with a later pose or zero command.
+        if (oneShot) target = [];
+        return structuredClone(nextTarget);
     }
 
-    function setOriginalPose(raw) {
+    function setOriginalPose(raw, selectionId = null) {
         if (disposed) throw conflict('SERVICE_DISPOSED');
         if (navigationActive || mappingActive) throw conflict('ORIGINAL_POSITION_DURING_MISSION');
         assertAutoReady({ allowPoseSelectionWithoutOdom: autoPoseSelectionPending });
@@ -129,17 +135,20 @@ export function createCmdInService({
             nextPlanar = PlanarPoseSchema.parse(raw);
             nextPosition = poseToPoseStamped(nextPlanar, { stamp: now() });
         }
-        const previous = { mode, originalPosition, originalPlanar };
+        const previous = { mode, target, originalPosition, originalPlanar };
+        if (selectionId) target = [];
         originalPlanar = nextPlanar;
         originalPosition = nextPosition;
         mode = 'AUTO';
         if (!publish(ZERO)) {
             mode = previous.mode;
+            target = previous.target;
             originalPosition = previous.originalPosition;
             originalPlanar = previous.originalPlanar;
             throw conflict('ROS_UNAVAILABLE');
         }
         autoPoseSelectionPending = false;
+        originalSelectionId = selectionId;
         return { ...originalPlanar };
     }
 
@@ -149,6 +158,8 @@ export function createCmdInService({
         prepareMapSelection,
         setTarget,
         getTarget: () => structuredClone(target),
+        getCommandRevision: () => commandRevision,
+        hasInitialPose: selectionId => Boolean(originalPosition && originalSelectionId === selectionId),
         setOriginalPose,
         setOriginalPosition: setOriginalPose,
         getOriginalPosition: () => (originalPlanar ? { ...originalPlanar } : null),
@@ -158,6 +169,7 @@ export function createCmdInService({
         resetForConnection() {
             mode = 'STOP';
             target = [];
+            originalSelectionId = null;
             autoPoseSelectionPending = false;
         },
         onMotionCommand({ origin, velocity = ZERO }) {
